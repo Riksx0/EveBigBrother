@@ -5,8 +5,47 @@ import numpy
 import threading
 import time
 import mss
+import cv2
 import requests
+import pytesseract
 from io import BytesIO
+import sys
+
+
+class ConsoleWindow(tk.Toplevel):
+    def __init__(self, master):
+        super().__init__(master)
+        self.title("Console")
+        self.geometry("400x300")
+
+        self.text_console = tk.Text(self, wrap="word")
+        self.text_console.pack(expand=True, fill="both")
+
+        sys.stdout = self
+
+    def write(self, text):
+        self.text_console.insert("end", text)
+
+    def flush(self):
+        pass
+
+
+class Console(tk.Toplevel):
+    def __init__(self, master):
+        super().__init__(master)
+        self.title("Console")
+        self.geometry("500x300")
+
+        self.textbox = tk.Text(self, wrap="word")
+        self.textbox.pack(expand=True, fill="both")
+
+        self.scrollbar = ttk.Scrollbar(self, orient="vertical", command=self.textbox.yview)
+        self.scrollbar.pack(side="right", fill="y")
+        self.textbox.configure(yscrollcommand=self.scrollbar.set)
+
+    def log(self, message):
+        self.textbox.insert("end", message + "\n")
+        self.textbox.see("end")
 
 class ConfigDialog(tk.Toplevel):
     def __init__(self, master):
@@ -53,6 +92,8 @@ class RegionSelector(tk.Toplevel):
         self.window = tk.Toplevel(master)
         self.window.overrideredirect(True)
         self.window.attributes('-alpha', 0.5)  
+
+        self.console = master.console
 
         self.canvas = tk.Canvas(self.window, width=self.screen_width, height=self.screen_height, highlightthickness=0)
         self.canvas.pack()
@@ -144,6 +185,7 @@ class MonitoreoRegion:
         self.nombre_archivo_imagen_inicial = f"imagen_inicial_{id(self)}.png"
         self.webhook_url = webhook_url
         self.delay = delay
+        self.aliados = App.get_aliados()  
 
         self.frame = ttk.Frame(self.master)
 
@@ -203,13 +245,29 @@ class MonitoreoRegion:
                     print("La imagen inicial es invalida")
                     continue
 
-                if self.comparar_imagenes(self.imagen_inicial, screenshot):
-                    print("Las imágenes son diferentes. Enviando captura de pantalla a Discord...")
+                if self.es_aliado_en_imagen(screenshot):
+                    print("Se detectó un aliado en la imagen. No se actualizará la imagen inicial.")
+                    texto_detectado = pytesseract.image_to_string(screenshot)
+                    print("Texto detectado en la imagen actual:", texto_detectado)
+                    self.imagen_inicial = self.imagen_inicial
+                elif self.comparar_imagenes(self.imagen_inicial, screenshot):
+                    print("Las imagenes son diferentes. Enviando captura de pantalla a Discord...")
+                    texto_detectado = pytesseract.image_to_string(screenshot)
+                    print("Texto detectado en la imagen actual:", texto_detectado)
                     self.enviar_a_discord(screenshot)
-                    self.imagen_inicial = screenshot
+                    self.imagen_inicial=screenshot
                 else:
-                    print("Las imágenes son iguales. No se enviará captura de pantalla a Discord.")
+                    print("Las imagenes son iguales. No se enviará captura de pantalla a Discord.")
+                    texto_detectado = pytesseract.image_to_string(screenshot)
+                    print("Texto detectado en la imagen actual:", texto_detectado)
                 time.sleep(self.delay)
+
+    def es_aliado_en_imagen(self, imagen):
+        texto_en_imagen = pytesseract.image_to_string(imagen)
+        for aliado in self.aliados:
+            if aliado in texto_en_imagen:
+                return True
+        return False
 
     def enviar_a_discord(self, imagen):
         try:
@@ -247,16 +305,11 @@ class MonitoreoRegion:
     def borrar_region(self):
         self.frame.destroy()
 
-    def change_name(self):
-        dialog = ChangeNameDialog(self.master, self.region)
-        dialog.transient(self.master)
-        dialog.grab_set()
-
     def comparar_imagenes(self, imagen1, imagen2):
         diferencia = ImageChops.difference(imagen1, imagen2)
         diferencia_array = numpy.array(diferencia)
         suma_diferencia = numpy.sum(diferencia_array)
-        umbral = 500000
+        umbral = 200000
         return suma_diferencia > umbral
 
 
@@ -285,6 +338,21 @@ class ChangeNameDialog(tk.Toplevel):
             messagebox.showerror("Error", "New name cannot be empty.")
 
 class App(tk.Tk):
+    _aliados = ["CRB","PAND", "REAS", "DUNE", "GRA", "LEGN", "S3VG", "XAN", "RED1", "GONE", 
+                "KNEE", "UFCG", "HTP", "PYRT", "S2N", "NILF", "SUM", "SHIE", "CBWA", "B1G", 
+                "SOAF", "SAKU", "FKG", "ORDN", "BKRN", "FLBR", "IQE", "UEE", "VHGS", "AMSH", 
+                "BSF", "BGE", "SC2", "TLC", "REKE", "VIDA", "ODST", "ROOK", "REKI", "ODSF", 
+                "ODIF", "AGS", "DN", "ASMR", "HMZ", "L1NF", "LGQ", "KLU", "P1BC", "PIBC", 
+                "SYKY", "FVM", "AURY", "PER", "MM", "ROLL", "RED2", "VECT", "KP", "XCOM", 
+                "L4D", "SJI", "BNI", "NIFI", "HOME", "2SUM", "NCR0", "A15P", "F00L", "OLDS", 
+                "VIRI", "SHHC", "HOGS", "H0GS", "CC", "CBFS", "PJM", "CC", "SHLD", "HOGS",
+                 "TOGC", "GIST", "SMU", "DT13", "O0SF", "DOSF", "RAN", "8IG",
+                 "A1sP", "A15P", "VEE", "REDI", "H0ME", "HOME", "KNEE"]
+
+    @classmethod
+    def get_aliados(cls):
+        return cls._aliados
+
     def __init__(self):
         super().__init__()
         self.title("EVE Big Brother")
@@ -302,6 +370,9 @@ class App(tk.Tk):
         self.btn_add_region = ttk.Button(self.button_frame, text="Add Region", command=self.select_region)
         self.btn_add_region.pack(side=tk.LEFT, padx=5)
 
+        self.btn_open_console = ttk.Button(self.button_frame, text="Open Console", command=self.open_console)
+        self.btn_open_console.pack(side=tk.LEFT, padx=5)
+
         self.notebook = ttk.Notebook(self)
         self.notebook.pack(fill=tk.BOTH, expand=True)
 
@@ -312,10 +383,19 @@ class App(tk.Tk):
         self.lbl_watermark = ttk.Label(self, text="GitHub: Riksx0 | Discord: riksx")
         self.lbl_watermark.pack(side=tk.BOTTOM, pady=5)
 
+        self.console = Console(self)
+
+        
+
     def open_config(self):
         dialog = ConfigDialog(self)
         dialog.transient(self)
         dialog.grab_set()
+    
+    def open_console(self):
+        self.console_window = ConsoleWindow(self)
+        self.console_window.mainloop()
+
 
     def set_resolution(self, width, height, webhook_url):
         self.screen_width = width
@@ -350,7 +430,4 @@ if __name__ == "__main__":
     app = App()
     app.mainloop()
 
-
-
-
-# VERSION 1.0.3
+# Version 2.3

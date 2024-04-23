@@ -2,7 +2,7 @@
 
 
 a = Analysis(
-    ['EveBigBrother.py'],
+    ['bigbrother.py'],
     pathex=[],
     binaries=[],
     datas=[],
@@ -22,7 +22,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name='EveBigBrother',
+    name='bigbrother',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
