@@ -10,7 +10,6 @@ from queue import Queue
 
 import cv2
 import numpy as np
-from tesserocr import OEM, PSM, PyTessBaseAPI
 
 _KEEP = re.compile(r"[^A-Za-z0-9 \[\]\(\)\-_.:]")
 _SPACES = re.compile(r"\s+")
@@ -33,7 +32,10 @@ class Ocr:
     """Reutiliza instancias de Tesseract (no thread-safe) mediante un pool."""
 
     def __init__(self, tessdata: Path, workers: int = 2) -> None:
-        self._pool: Queue[PyTessBaseAPI] = Queue()
+        # import perezoso: permite usar el resto del paquete sin Tesseract
+        from tesserocr import OEM, PSM, PyTessBaseAPI
+
+        self._pool: Queue = Queue()
         for _ in range(max(1, workers)):
             self._pool.put(
                 PyTessBaseAPI(path=str(tessdata), psm=PSM.SINGLE_BLOCK, oem=OEM.LSTM_ONLY, lang="eng")
