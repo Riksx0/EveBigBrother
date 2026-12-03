@@ -1,0 +1,30 @@
+[project]
+name = "eve-big-brother"
+version = "2.6.0"
+description = "Monitoreo pasivo de listas de jugadores en emuladores Android con alertas a Discord"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "opencv-python>=4.9",
+    "pillow>=10.0",
+    "pytesseract>=0.3.10",
+    "python-dotenv>=1.0",
+    "requests>=2.31",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.5",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

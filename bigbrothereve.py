@@ -1,329 +1,388 @@
+#!/usr/bin/env python3
+"""Eve Big Brother - monitoreo pasivo de listas de jugadores con alertas a Discord.
+
+MODO SOLO LECTURA.
+Captura por ADB la region configurada del emulador, detecta cambios y avisa por
+webhook. NO envia input al juego: se eliminaron los taps y el envio de mensajes
+in-game, que es lo que violaba los terminos de servicio del juego.
+"""
+
+from __future__ import annotations
+
+import logging
+import logging.handlers
 import os
-import time
-import threading
-import tkinter as tk
-from tkinter import ttk
-from PIL import Image, ImageFile, UnidentifiedImageError
-ImageFile.LOAD_TRUNCATED_IMAGES = True
-import cv2
-import win32clipboard
-import win32con
-from ctypes import windll
-import requests
-from io import BytesIO
-import pytesseract
-import json
-import base64
-from pykeyboard import *
-import uiautomation as auto
-from uiautomation.uiautomation import Bitmap
-import tkinter.scrolledtext as scrolledtext
+import re
 import subprocess
+import sys
+import threading
+import time
+from io import BytesIO
+from pathlib import Path
+
+import cv2
+import pytesseract
+import requests
+from dotenv import load_dotenv
+from PIL import Image, ImageFile
+
+ImageFile.LOAD_TRUNCATED_IMAGES = True
+
+# --------------------------------------------------------------------------- #
+# Configuracion
+# --------------------------------------------------------------------------- #
+
+BASE_DIR = Path(__file__).resolve().parent
 
 
-def load_corporation_names(file_path):
-    with open(file_path, 'r') as file:
-        corporation_names = [line.strip() for line in file.readlines()]
-    return corporation_names
+def _setup_logging() -> logging.Logger:
+    level = getattr(logging, os.getenv("LOG_LEVEL", "INFO").upper(), logging.INFO)
+    fmt = logging.Formatter(
+        fmt="%(asctime)s %(levelname)-7s [%(threadName)-10s] %(message)s",
+        datefmt="%H:%M:%S",
+    )
 
-def load_devices(file_path):
-    with open(file_path, 'r') as file:
-        devices = {}
-        for line in file.readlines():
-            parts = line.strip().split()
-            if len(parts) == 2:
-                devices[parts[0]] = [parts[1], False] 
+    stream = logging.StreamHandler(sys.stdout)
+    stream.setFormatter(fmt)
+
+    file_handler = logging.handlers.RotatingFileHandler(
+        BASE_DIR / "evebb.log", maxBytes=2 * 1024 * 1024, backupCount=3, encoding="utf-8"
+    )
+    file_handler.setFormatter(fmt)
+
+    logging.basicConfig(level=level, handlers=[stream, file_handler], force=True)
+    return logging.getLogger("evebb")
+
+
+load_dotenv(BASE_DIR / ".env")
+log = _setup_logging()
+
+DISCORD_WEBHOOK = (os.getenv("DISCORD_WEBHOOK") or "").strip()
+
+# Intervalo de sondeo del hilo de imagen, en segundos.
+POLL_INTERVAL = 0.8
+
+# Evento global de parada. Todos los hilos duermen con .wait() para salir al instante.
+STOP = threading.Event()
+
+# Evita que varios hilos escriban al webhook a la vez.
+MUTEX = threading.Lock()
+
+
+# --------------------------------------------------------------------------- #
+# Carga de ficheros de configuracion
+# --------------------------------------------------------------------------- #
+
+
+def load_corporation_names(file_path: str | Path) -> list[str]:
+    """Devuelve los tickers normalizados.
+
+    Acepta el formato viejo (todo en una linea, entre comillas y separado por
+    comas) y el nuevo (un ticker por linea). El formato viejo hacia que cada
+    "nombre" fuese una linea entera y el filtro no coincidiese nunca.
+    """
+    text = Path(file_path).read_text(encoding="utf-8")
+    tokens = re.findall(r'"([^"]+)"', text) or re.split(r"[,\s]+", text)
+    return sorted({t.strip().upper() for t in tokens if t.strip()})
+
+
+def load_devices(file_path: str | Path) -> dict[str, list]:
+    """Mapa 'nombre -> [serial ADB, activo]'."""
+    devices: dict[str, list] = {}
+    for line in Path(file_path).read_text(encoding="utf-8").splitlines():
+        parts = line.strip().split()
+        if len(parts) == 2:
+            devices[parts[0]] = [parts[1], False]
     return devices
 
-def read_discord_webhook():
-    webhook = None
-    with open('discord_webhook.txt', 'r') as file:
-        webhook = file.readline().strip()
-    return webhook
 
-discord_webhook = read_discord_webhook()
+DEVICES = load_devices(BASE_DIR / "devices.txt")
+CORPORATION_NAMES = load_corporation_names(BASE_DIR / "corporation_names.txt")
 
-conVal = 0.8  
+if not DEVICES:
+    log.warning("devices.txt no tiene ningun dispositivo con formato 'Nombre serial'")
+if not CORPORATION_NAMES:
+    log.warning("corporation_names.txt esta vacio: no se filtrara ninguna corporacion")
+if not DISCORD_WEBHOOK:
+    log.error("DISCORD_WEBHOOK no esta configurada en .env: las alertas se perderan")
 
-path = 'dist'  
-devices = load_devices('devices.txt')
-gameSendPosition = {
-    'Second Channel': '38 117',
-    'Third Channel': '38 170',
-    'Fourth Channel': '38 223',
-    'Fifth Channel': '38 278',
-    'Sixth Channel': '38 332',
-    'Seventh Channel': '38 382'
-}
-sendTo = gameSendPosition['Third Channel']
 
-mutex = threading.Lock()
+# --------------------------------------------------------------------------- #
+# Captura y comparacion
+# --------------------------------------------------------------------------- #
 
-def setClipboardFile(paths):
+
+def screenc(serial: str, out_path: Path) -> bool:
+    """Captura la pantalla del emulador a disco."""
     try:
-        im = Image.open(paths)
-        im.save('1.bmp')
-        aString = windll.user32.LoadImageW(0, r"1.bmp", win32con.IMAGE_BITMAP, 0, 0, win32con.LR_LOADFROMFILE)
-    except UnidentifiedImageError:
-        setClipboardFile(paths)
-        return
+        result = subprocess.run(
+            f'adb -s {serial} exec-out screencap -p > "{out_path}"',
+            shell=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=20,
+        )
+    except subprocess.TimeoutExpired:
+        log.warning("[%s] captura agotada (timeout)", serial)
+        return False
 
-    if aString != 0:
-        win32clipboard.OpenClipboard()
-        win32clipboard.EmptyClipboard()
-        win32clipboard.SetClipboardData(win32con.CF_BITMAP, aString)
-        win32clipboard.CloseClipboard()
-        return
-    print('Image loading failed')
+    if result.returncode != 0 or not out_path.exists() or out_path.stat().st_size == 0:
+        log.warning("[%s] captura fallida: %s", serial, result.stderr.decode(errors="ignore").strip())
+        return False
+    return True
 
-def send_discord_msg(content, image=None):
-   
-    payload = {"content": content}
- 
+
+def crop(x1: int, y1: int, x2: int, y2: int, src: Path, dst: Path) -> bool:
+    try:
+        with Image.open(src) as img:
+            img.crop((x1, y1, x2, y2)).save(dst)
+        return True
+    except Exception as exc:  # noqa: BLE001 - la captura puede llegar corrupta
+        log.debug("recorte fallido %s: %s", dst.name, exc)
+        return False
+
+
+def load_gray(path1: Path, path2: Path):
+    return cv2.imread(str(path1), 0), cv2.imread(str(path2), 0)
+
+
+def images_differ(src, tpl) -> tuple[bool, float]:
+    """True si las imagenes difieren. Devuelve tambien el score de correlacion."""
+    if src is None or tpl is None:
+        return False, 0.0
+    try:
+        result = cv2.matchTemplate(src, tpl, cv2.TM_CCOEFF_NORMED)
+    except cv2.error:
+        return False, 0.0
+    _, max_val, _, _ = cv2.minMaxLoc(result)
+    return max_val < 0.99, float(max_val)
+
+
+def ocr_text(image_path: Path) -> str:
+    try:
+        with Image.open(image_path) as img:
+            return pytesseract.image_to_string(img)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("OCR fallido en %s: %s", image_path.name, exc)
+        return ""
+
+
+def find_corporation(text: str, corporation_names: list[str]) -> str | None:
+    """Primer ticker conocido que aparezca en el texto OCR."""
+    haystack = text.upper()
+    for name in corporation_names:
+        if name in haystack:
+            return name
+    return None
+
+
+# --------------------------------------------------------------------------- #
+# Discord
+# --------------------------------------------------------------------------- #
+
+
+def post_discord(content: str, image: Image.Image | None = None) -> bool:
+    """Envia un mensaje (con imagen opcional) al webhook."""
+    if not DISCORD_WEBHOOK:
+        log.error("alerta descartada, falta DISCORD_WEBHOOK: %s", content)
+        return False
+
     files = None
-    if image:
-        # convertir la imagen a bytes
-        img_byte_array = BytesIO()
-        image.save(img_byte_array, format="PNG")
-        img_byte_array.seek(0)
-        files = {"file": ("image.png", img_byte_array)}
+    if image is not None:
+        buffer = BytesIO()
+        image.save(buffer, format="PNG")
+        buffer.seek(0)
+        files = {"file": ("image.png", buffer)}
 
-    # enviar el mensaje a Discord
-    print("Sending message to Discord...")
-    response = requests.post(discord_webhook, data=payload, files=files)
-
-    print("Response:", response)
-    print("Response Text:", response.text)
-
-    if response.status_code == 200:
-        print("Message sent to Discord successfully")
-        if "attachments" in response.json():
-            attachment_url = response.json()["attachments"][0]["url"]
-            print("Attachment URL:", attachment_url)
-    else:
-        print("Failed to send message to Discord")
-
-def send_msg(content, msg_type=1):
-    if msg_type == 1:
-        auto.SetClipboardText(content)
-    elif msg_type == 2:
-        auto.SetClipboardBitmap(Bitmap.FromFile(content))
-    elif msg_type == 3:
-        auto.SetClipboardBitmap(Bitmap.FromFile(content))
-    send_discord_msg(content)
-
-def Start():
-    with open(f'list.png', 'rb') as sc1:
-        con = sc1.read()
-        for k in devices:
-            f = open(f'new_{k}_list.png', 'wb')
-            f.write(con)
-            f.close()
-    
-    with open(f'playerList.png', 'rb') as sc:
-        con = sc.read()
-        for k in devices:
-            f = open(f'old_{k}_playerList.png', 'wb')
-            f.write(con)
-            f.close()
-            f = open(f'new_{k}_playerList.png', 'wb')
-            f.write(con)
-            f.close()
-    for k in devices:
-        t = threading.Thread(target=Listening, args=(k, ))
-        t.start()
-    
-    print('Started')
-    context = f"Detection System Online, Currently monitoring: {devices.keys()}"
-    mutex.acquire()
-    send_msg(context, msg_type=1)
-    mutex.release()
-
-def screenc(filename, num):
-    command = f'adb -s {devices[filename][0]} exec-out screencap -p > {filename}_{num}.png'
-    subprocess.run(command, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-
-def crop(x1, y1, x2, y2, scFileName, svFileName):
     try:
-        img = Image.open(scFileName)
-        re = img.crop((x1, y1, x2, y2))
-        re.save(svFileName)
-        img.close()
-        re.close()
-    except Exception:
+        response = requests.post(
+            DISCORD_WEBHOOK, data={"content": content}, files=files, timeout=10
+        )
+    except requests.RequestException as exc:
+        log.error("fallo de red al enviar a Discord: %s", exc)
+        return False
+
+    if response.status_code in (200, 204):
+        log.info("alerta enviada a Discord")
+        return True
+
+    if response.status_code == 429:
+        retry_after = response.json().get("retry_after", "?")
+        log.warning("Discord rate limit, reintentar en %s s", retry_after)
+        return False
+
+    log.error("Discord respondio %s: %s", response.status_code, response.text[:200])
+    return False
+
+
+def send_alert(tag: str, screenshot: Path | None, extra: str = "") -> None:
+    """Envia el screenshot del dispositivo al webhook (o solo texto si no hay imagen)."""
+    with MUTEX:
+        message = f"**{tag}** {extra}".strip()
+        if screenshot is None:
+            post_discord(message)
+            return
+        try:
+            with Image.open(screenshot) as image:
+                post_discord(message, image)
+        except OSError as exc:
+            log.error("[%s] no se pudo abrir la captura: %s", tag, exc)
+
+
+# --------------------------------------------------------------------------- #
+# Bucle por dispositivo
+# --------------------------------------------------------------------------- #
+
+
+def start_monitoring() -> None:
+    """Arranca un hilo por dispositivo."""
+    if STOP.is_set():
+        log.warning("monitoreo ya detenido; reinicia la aplicacion para volver a arrancar")
         return
 
-def LoadImage(img1, img2):
-    i1 = cv2.imread(img1, 0)
-    i2 = cv2.imread(img2, 0)
-    return i1, i2
+    for tag in DEVICES:
+        thread = threading.Thread(target=monitor_device, args=(tag,), name=f"dev-{tag}", daemon=True)
+        thread.start()
+        log.info("[%s] hilo iniciado (%s)", tag, DEVICES[tag][0])
 
-def IF_Img_I(src, mp):
-    res = None
-    try:
-        res = cv2.matchTemplate(src,mp,cv2.TM_CCOEFF_NORMED)
-    except Exception:
-        return False, 0.999
-    _, mac_v, _, _ = cv2.minMaxLoc(res)
-    if mac_v < 0.99:
-        return True, mac_v
-    return False, mac_v
-
-def SendGameMessage(tag):
-    str1 = f'adb -s {devices[tag][0]} '
-    commands = [
-        f"{str1}shell input tap 211 478",
-        f"{str1}shell input tap {sendTo}",
-        f"{str1}shell input tap 266 520",
-        f"{str1}shell input tap 843 511",
-        f"{str1}shell input tap 68 292",
-        f"{str1}shell input tap 250 433",
-        f"{str1}shell input tap 344 190",
-        f"{str1}shell input tap 342 512"
-    ]
-    for command in commands:
-        subprocess.run(command, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        time.sleep(0.3)
-    time.sleep(5)
+    log.info("sistema de deteccion en linea; monitoreando: %s", ", ".join(DEVICES))
+    send_alert("Sistema", None, extra=f"en linea. Monitoreando: {', '.join(DEVICES)}")
 
 
-def SendDiscordMessage(tag, num):
-    mutex.acquire()
-    
-    context = f"{tag}"
-    with open(f'{tag}_{num}.png', 'rb') as file:
-        image = Image.open(file)
-        send_discord_msg(context, image)
-    mutex.release()
+def monitor_device(tag: str) -> None:
+    serial = DEVICES[tag][0]
+    shot = BASE_DIR / f"{tag}_1.png"
+    new_list = BASE_DIR / f"new_{tag}_list.png"
+    new_players = BASE_DIR / f"new_{tag}_playerList.png"
+    old_players = BASE_DIR / f"old_{tag}_playerList.png"
 
-def process_image_with_tesseract(image_path):
-    try:
-        text = pytesseract.image_to_string(Image.open(image_path))
-        print("#####", text)
-        return text
-    except Exception as e:
-        print(f"Error processing image with Tesseract: {e}")
-        return None
-    
+    # Estado inicial: se parte de las plantillas de referencia.
+    new_list.write_bytes((BASE_DIR / "list.png").read_bytes())
+    old_players.write_bytes((BASE_DIR / "playerList.png").read_bytes())
+    new_players.write_bytes((BASE_DIR / "playerList.png").read_bytes())
 
-def Listening(tag):
-    def task2(tag):
-        num = 0
-        last_detected_text = None 
-        while True:
-            screenc(tag, 1)
-            time.sleep(0.5)
-            crop(728, 43, 956, 212, f'{tag}_1.png', f'new_{tag}_list.png')
-            text = process_image_with_tesseract(f'new_{tag}_list.png')
+    threading.Thread(target=_watch_player_list, args=(tag,), name=f"list-{tag}", daemon=True).start()
+    _watch_local_chat(tag, serial, shot, new_list)
 
-            corporation_names = load_corporation_names('corporation_names.txt')
 
-            detected_corporation = None
-            for corporation_name in corporation_names:
-                if corporation_name.lower() in text.lower():
-                    detected_corporation = corporation_name
-                    break
+def _watch_local_chat(tag: str, serial: str, shot: Path, new_list: Path) -> None:
+    """Detecta cambios de texto en la lista de jugadores (OCR)."""
+    last_text: str | None = None
 
-            if detected_corporation:
-                print("Detected corporation:", detected_corporation)
-                print("Ignoring the report to Discord.")
-                num = 0
-                continue
-
-            if text != last_detected_text:  
-                last_detected_text = text 
-                print("Change detected. Sending to Discord.")
-                SendDiscordMessage(tag, 1)
-                num = 0
-                screenc(tag, 1)
-                time.sleep(10)
-                screenc(tag,1)
-            else:
-                print("No change detected.")
-
-            i3, i4 = LoadImage(f"new_{tag}_list.png", f"list.png")
-            list_status, list_mac_v = IF_Img_I(i3, i4)
-
-            if list_mac_v != 0.0 and list_mac_v < 0.10:
-                if num < 1:
-                    num += 1
-                    print('Secondary detection')
-                    time.sleep(2)
-                    continue
-
-                num = 0
-                print(tag + ' Detected ships in the list', list_mac_v)
-                SendDiscordMessage(tag, 1)
-                i1, i2 = LoadImage(f"new_{tag}_playerList.png", f"old_{tag}_playerList.png")
-                cv2.imwrite(f'old_{tag}_playerList.png', i1, [cv2.IMWRITE_PNG_COMPRESSION, 0])
-                time.sleep(40)
-                continue
-
-    t = threading.Thread(target=task2, args=(tag, ))
-    t.start()
-
-    while True:
-        screenc(tag, 2)
-        time.sleep(conVal)
-        time.sleep(0.35)
-        crop(774, 502, 956, 537, f'{tag}_2.png', f'new_{tag}_playerList.png')
-        i1, i2 = LoadImage(f"new_{tag}_playerList.png", f"old_{tag}_playerList.png")
-        list_status, list_mac_v = IF_Img_I(i1, i2)
-
-        if list_mac_v <= 0.01:
-            print(tag, 'Suspected malfunction')
-            time.sleep(3)
+    while not STOP.is_set():
+        if not screenc(serial, shot):
+            STOP.wait(3.0)
             continue
-            
-        if list_status:
-            print(tag + ' Warning')
-            SendGameMessage(tag)
-            cv2.imwrite(f'old_{tag}_playerList.png', i1, [cv2.IMWRITE_PNG_COMPRESSION, 0])
-            time.sleep(5)
 
-def main():
-    def start_monitoring():
-        Start()
+        if not crop(728, 43, 956, 212, shot, new_list):
+            STOP.wait(1.0)
+            continue
 
-    def stop_monitoring():
-        os._exit(1)
+        text = ocr_text(new_list)
 
-    root = tk.Tk()
-    root.title("Monitoring App")
+        known = find_corporation(text, CORPORATION_NAMES)
+        if known:
+            log.debug("[%s] corporacion conocida %s, se ignora", tag, known)
+            last_text = text
+            STOP.wait(0.5)
+            continue
 
-    start_button = ttk.Button(root, text="Start Monitoring", command=start_monitoring)
-    start_button.pack(pady=5)
+        if text != last_text:
+            last_text = text
+            log.info("[%s] cambio de texto detectado, enviando alerta", tag)
+            send_alert(tag, shot)
 
-    stop_button = ttk.Button(root, text="Stop Monitoring", command=stop_monitoring)
-    stop_button.pack(pady=5)
+        STOP.wait(0.5)
 
-    root.mainloop()
 
-if __name__ == "__main__":
-    def start_monitoring():
-        Start()
+def _watch_player_list(tag: str, serial: str) -> None:
+    """Detecta cambios de imagen en el listado de naves."""
+    shot = BASE_DIR / f"{tag}_2.png"
+    new_players = BASE_DIR / f"new_{tag}_playerList.png"
+    old_players = BASE_DIR / f"old_{tag}_playerList.png"
+    misses = 0
 
-    def stop_monitoring():
-        os._exit(1)
+    while not STOP.is_set():
+        if not screenc(serial, shot):
+            STOP.wait(3.0)
+            continue
 
+        STOP.wait(POLL_INTERVAL)
+
+        if not crop(774, 502, 956, 537, shot, new_players):
+            continue
+
+        new_img, old_img = load_gray(new_players, old_players)
+        differ, score = images_differ(new_img, old_img)
+
+        if score <= 0.01:
+            log.debug("[%s] posible fallo de captura (score %.4f)", tag, score)
+            STOP.wait(3.0)
+            continue
+
+        if not differ:
+            continue
+
+        misses += 1
+        if misses < 2:
+            log.debug("[%s] posible cambio, confirmando...", tag)
+            STOP.wait(2.0)
+            continue
+
+        misses = 0
+        log.info("[%s] naves detectadas en el listado (score %.4f)", tag, score)
+        send_alert(tag, shot)
+
+        if new_img is not None:
+            cv2.imwrite(str(old_players), new_img, [cv2.IMWRITE_PNG_COMPRESSION, 0])
+
+        # Ventana de gracia para no repetir la alerta mientras se estabiliza.
+        STOP.wait(40.0)
+
+
+# --------------------------------------------------------------------------- #
+# Interfaz (el dashboard real llega en la fase 4)
+# --------------------------------------------------------------------------- #
+
+
+def main() -> None:
+    import tkinter as tk
 
     root = tk.Tk()
     root.title("Eve Big Brother")
-    icono = tk.PhotoImage(file='icon.png')
-    root.tk.call('wm', 'iconphoto', root._w, icono)
+    try:
+        root.iconphoto(True, tk.PhotoImage(file=str(BASE_DIR / "icon.png")))
+    except tk.TclError:
+        pass
 
+    frame = tk.Frame(root)
+    frame.pack(side="bottom", fill="x")
 
-    bottom_frame = tk.Frame(root)
-    bottom_frame.pack(side="bottom", fill="x")
+    status = tk.Label(
+        root,
+        text=f"{len(DEVICES)} dispositivo(s) | webhook {'OK' if DISCORD_WEBHOOK else 'FALTA'} | modo solo lectura",
+        fg="green" if DISCORD_WEBHOOK else "red",
+    )
+    status.pack(pady=6)
 
-    start_button = tk.Button(bottom_frame, text="Start Monitoring", command=start_monitoring)
+    start_button = tk.Button(frame, text="Start Monitoring", command=start_monitoring)
     start_button.pack(side="top", padx=5, pady=5)
 
-    stop_button = tk.Button(bottom_frame, text="Stop Monitoring", command=stop_monitoring)
+    def on_stop() -> None:
+        log.info("deteniendo monitoreo...")
+        STOP.set()
+        start_button.config(state="disabled")
+        root.after(400, root.destroy)
+
+    stop_button = tk.Button(frame, text="Stop Monitoring", command=on_stop)
     stop_button.pack(side="top", padx=5, pady=5)
 
+    tk.Label(frame, text="Discord: riksx | GitHub: Riksx0").pack(side="bottom", padx=5, pady=5)
 
-    additional_info = tk.Label(bottom_frame, text="Discord: riksx | GitHub: Riksx0")
-    additional_info.pack(side="bottom", padx=5, pady=5)
-
+    root.protocol("WM_DELETE_WINDOW", on_stop)
     root.mainloop()
+    log.info("aplicacion cerrada")
+
+
+if __name__ == "__main__":
+    main()

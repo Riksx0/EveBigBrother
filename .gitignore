@@ -1,0 +1,46 @@
+# --- Secretos ---
+.env
+*.env
+!.env.example
+
+# --- Binarios de terceros (no van al repo) ---
+adb.exe
+adb/
+AdbWinApi.dll
+AdbWinUsbApi.dll
+tesseract-ocr-*.exe
+
+# --- Build de PyInstaller ---
+build/
+dist/
+*.spec
+*.pkg
+*.toc
+*.pyz
+*.zip
+
+# --- Artefactos de ejecucion ---
+*.png
+!icon.png
+!icon.ico
+!list.png
+!playerList.png
+!docs/**/*.png
+samples/
+*.log
+*.bmp
+1.bmp
+new_*.png
+old_*.png
+*_1.png
+*_2.png
+temp_repo/
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
