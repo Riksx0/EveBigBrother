@@ -1,15 +1,17 @@
 [project]
 name = "eve-big-brother"
-version = "2.6.0"
+version = "3.0.0"
 description = "Monitoreo pasivo de listas de jugadores en emuladores Android con alertas a Discord"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
+    "adbutils>=2.5",
+    "numpy>=1.26",
     "opencv-python>=4.9",
     "pillow>=10.0",
-    "pytesseract>=0.3.10",
     "python-dotenv>=1.0",
     "requests>=2.31",
+    "tesserocr>=2.7",
 ]
 
 [project.optional-dependencies]
@@ -18,9 +20,19 @@ dev = [
     "ruff>=0.5",
 ]
 
+[project.scripts]
+evebb = "evebb.__main__:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["evebb"]
+
 [tool.ruff]
 line-length = 120
-target-version = "py310"
+target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B"]

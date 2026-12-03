@@ -20,6 +20,8 @@ dist/
 *.zip
 
 # --- Artefactos de ejecucion ---
+tessdata/
+samples/
 *.png
 !icon.png
 !icon.ico

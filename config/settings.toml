@@ -1,0 +1,46 @@
+[app]
+# Intervalo de sondeo cuando la pantalla esta cambiando.
+poll_interval = 0.8
+# Intervalo cuando lleva un rato sin cambios (ahorra CPU).
+poll_idle = 2.0
+# Segundos sin cambios antes de pasar a poll_idle.
+idle_after = 15.0
+# Refresco del dashboard, en frames por segundo repartidos entre dispositivos.
+ui_fps = 3
+# Overlay opcional con el marco que brilla sobre el emulador.
+overlay = false
+log_level = "INFO"
+
+[discord]
+# Separacion minima entre dos mensajes cualesquiera.
+min_interval = 2.0
+# Tiempo de espera por dispositivo+zona antes de volver a avisar.
+cooldown = 45.0
+
+[filter]
+# Tokens (tickers de corp, pilotos) que NO generan alerta. Un token por linea.
+ignore_file = "corporation_names.txt"
+
+[[device]]
+name = "Jita"
+serial = "127.0.0.1:5585"
+# Titulo (o parte) de la ventana del emulador, solo para el overlay.
+window_title = ""
+
+# Panel "naves": icono + nombre de piloto + tipo de nave.
+# Coordenadas medidas sobre un framebuffer 960x540.
+[[device.watch]]
+name = "naves"
+x = [794, 916]
+y = 53
+pitch = 52.0
+# filas visibles dentro del panel; sube este valor si lo agrandas en el juego
+rows = 6
+
+# Para vigilar tambien el panel "Local" (jugadores en sistema), descomenta:
+# [[device.watch]]
+# name = "local"
+# x = [20, 180]
+# y = 232
+# pitch = 37.4
+# rows = 8

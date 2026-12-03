@@ -1,0 +1,278 @@
+"""Motor de deteccion: un hilo por dispositivo, estado compartido con la UI."""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from dataclasses import dataclass, field
+from queue import Queue
+
+import cv2
+import numpy as np
+
+from . import vision
+from .capture import Capturer
+from .config import Device, Settings, Watch
+from .notify import Alert
+from .ocr import Ocr
+
+log = logging.getLogger(__name__)
+
+
+@dataclass(slots=True)
+class DeviceState:
+    name: str
+    serial: str
+    status: str = "iniciando"
+    preview: np.ndarray | None = None
+    rows: list[str] = field(default_factory=list)
+    captures: int = 0
+    errors: int = 0
+    last_alert: float = 0.0
+    last_error: str = ""
+    fps: float = 0.0
+    watches: list[str] = field(default_factory=list)
+
+
+def _plausible(text: str) -> bool:
+    """Descarta ruido de OCR: hace falta al menos un token de 4+ caracteres."""
+    return any(len(token) >= 4 for token in text.split())
+
+
+class _WatchState:
+    __slots__ = ("watch", "sigs", "texts", "confirmed", "pending", "pending_at", "initialized")
+
+    def __init__(self, watch: Watch) -> None:
+        self.watch = watch
+        self.sigs: list[np.ndarray | None] = [None] * watch.rows
+        self.texts: list[str] = [""] * watch.rows
+        self.confirmed: list[str] = []
+        self.pending: list[str] | None = None
+        self.pending_at = 0.0
+        self.initialized = False
+
+
+class Engine:
+    def __init__(
+        self,
+        settings: Settings,
+        ocr: Ocr,
+        alerts: Queue[Alert],
+        stop: threading.Event,
+        ignore: list[str] | None = None,
+    ) -> None:
+        self.settings = settings
+        self.ocr = ocr
+        self.alerts = alerts
+        self.stop = stop
+        self.ignore = [token.upper() for token in (ignore or [])]
+        self._lock = threading.Lock()
+        self.states: dict[str, DeviceState] = {
+            device.name: DeviceState(
+                name=device.name,
+                serial=device.serial,
+                watches=[w.name for w in device.watches],
+            )
+            for device in settings.devices
+            if device.enabled
+        }
+        self._threads: list[threading.Thread] = []
+
+    # ------------------------------------------------------------------ API
+
+    def start(self) -> None:
+        for device in self.settings.devices:
+            if not device.enabled:
+                continue
+            thread = threading.Thread(
+                target=self._run_device, args=(device,), name=f"dev-{device.name}", daemon=True
+            )
+            thread.start()
+            self._threads.append(thread)
+        log.info("motor iniciado con %d dispositivo(s)", len(self._threads))
+
+    def join(self, timeout: float | None = None) -> None:
+        for thread in self._threads:
+            thread.join(timeout)
+
+    def snapshot(self) -> dict[str, DeviceState]:
+        with self._lock:
+            return {
+                name: DeviceState(
+                    name=state.name,
+                    serial=state.serial,
+                    status=state.status,
+                    preview=None if state.preview is None else state.preview,
+                    rows=list(state.rows),
+                    captures=state.captures,
+                    errors=state.errors,
+                    last_alert=state.last_alert,
+                    last_error=state.last_error,
+                    fps=state.fps,
+                    watches=list(state.watches),
+                )
+                for name, state in self.states.items()
+            }
+
+    # -------------------------------------------------------------- interno
+
+    def _update(self, name: str, **changes) -> None:
+        with self._lock:
+            state = self.states.get(name)
+            if state is None:
+                return
+            for key, value in changes.items():
+                setattr(state, key, value)
+
+    def _run_device(self, device: Device) -> None:
+        capturer = Capturer(device.serial)
+        watches = [_WatchState(w) for w in device.watches]
+        last_change = time.monotonic()
+        last_capture = 0.0
+        fps = 0.0
+        captures = 0
+
+        while not self.stop.is_set():
+            started = time.monotonic()
+            frame = capturer.grab()
+
+            if frame is None:
+                self._update(
+                    device.name,
+                    status="sin conexion",
+                    errors=capturer.failures,
+                    last_error=capturer.last_error,
+                )
+                self.stop.wait(3.0)
+                continue
+
+            now = time.monotonic()
+            if last_capture:
+                delta = now - last_capture
+                if delta > 0:
+                    fps = 0.85 * fps + 0.15 * (1.0 / delta)
+            last_capture = now
+
+            changed = False
+            for watch_state in watches:
+                if self.stop.is_set():
+                    break
+                changed |= self._process_watch(device, frame, watch_state)
+
+            if changed:
+                last_change = time.monotonic()
+
+            captures += 1
+            self._update(
+                device.name,
+                status="ok",
+                preview=vision.thumbnail(frame, 260),
+                captures=captures,
+                errors=capturer.failures,
+                fps=round(fps, 2),
+                rows=watches[0].texts if watches else [],
+            )
+
+            elapsed = time.monotonic() - started
+            idle = time.monotonic() - last_change > self.settings.idle_after
+            interval = self.settings.poll_idle if idle else self.settings.poll_interval
+            self.stop.wait(max(0.0, interval - elapsed))
+
+        capturer.close()
+        log.info("[%s] hilo terminado", device.name)
+
+    def _process_watch(self, device: Device, frame: np.ndarray, ws: _WatchState) -> bool:
+        watch = ws.watch
+        x1, x2 = watch.x
+        top = watch.y
+        bottom = int(round(watch.y + watch.pitch * watch.rows))
+
+        # la mascara solo se calcula dentro de la zona vigilada (13x menos pixeles)
+        sub = frame[max(0, top):bottom, max(0, x1):x2]
+        if sub.size == 0:
+            return False
+        mask = vision.text_mask(sub)
+
+        changed_rows = []
+        for index in range(watch.rows):
+            y0 = int(round(index * watch.pitch))
+            sig = vision.signature(mask[y0 : y0 + watch.row_height])
+            if vision.is_changed(sig, ws.sigs[index]):
+                changed_rows.append(index)
+            ws.sigs[index] = sig
+
+        if not changed_rows:
+            return False
+
+        for index in changed_rows:
+            box = watch.row_box(index)
+            sig = ws.sigs[index]
+            key = vision.signature_bytes(sig) if sig is not None else str(index)
+            if watch.ocr:
+                ws.texts[index] = self.ocr.text(vision.crop_gray(frame, box), key)
+            else:
+                ws.texts[index] = ""
+
+        current = [text for text in ws.texts if _plausible(text)]
+        if not current:
+            return True
+
+        if not ws.initialized:
+            ws.confirmed = current
+            ws.initialized = True
+            log.info("[%s/%s] estado inicial: %d fila(s)", device.name, watch.name, len(current))
+            return True
+
+        if current == ws.confirmed:
+            ws.pending = None
+            return True
+
+        now = time.monotonic()
+        if ws.pending != current:
+            ws.pending = current
+            ws.pending_at = now
+            return True
+
+        # confirmado tras unos milisegundos de estabilidad
+        if now - ws.pending_at < 0.25:
+            return True
+
+        added = [text for text in current if text not in ws.confirmed]
+        removed = [text for text in ws.confirmed if text not in current]
+        ws.confirmed = current
+        ws.pending = None
+
+        # descarta lo que pertenece a corporaciones/pilotos conocidos
+        if self.ignore:
+            added = [text for text in added if not self._is_ignored(text)]
+            removed = [text for text in removed if not self._is_ignored(text)]
+
+        if not added and not removed:
+            return True
+
+        log.info("[%s/%s] cambio: +%d -%d", device.name, watch.name, len(added), len(removed))
+        self._update(device.name, status="alerta", last_alert=time.time())
+        self.alerts.put(
+            Alert(
+                device=device.name,
+                watch=watch.name,
+                added=added,
+                removed=removed,
+                image=self._encode_region(frame, watch),
+            )
+        )
+        return True
+
+    def _is_ignored(self, text: str) -> bool:
+        haystack = text.upper()
+        return any(token in haystack for token in self.ignore)
+
+    @staticmethod
+    def _encode_region(frame: np.ndarray, watch: Watch) -> bytes:
+        x1, x2 = watch.x
+        top = watch.y
+        bottom = int(round(watch.y + watch.pitch * watch.rows))
+        region = frame[max(0, top):bottom, max(0, x1):x2]
+        ok, buffer = cv2.imencode(".png", region)
+        return buffer.tobytes() if ok else b""
