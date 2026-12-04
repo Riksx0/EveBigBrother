@@ -1,4 +1,4 @@
-"""Motor de deteccion: un hilo por dispositivo, estado compartido con la UI."""
+"""Detection engine: one thread per device, state shared with the UI."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ log = logging.getLogger(__name__)
 class DeviceState:
     name: str
     serial: str
-    status: str = "iniciando"
+    status: str = "starting"
     preview: np.ndarray | None = None
     rows: list[str] = field(default_factory=list)
     captures: int = 0
@@ -37,7 +37,7 @@ class DeviceState:
 
 
 def _plausible(text: str) -> bool:
-    """Descarta ruido de OCR: hace falta al menos un token de 4+ caracteres."""
+    """Discard OCR noise: at least one token of 4+ characters is required."""
     return any(len(token) >= 4 for token in text.split())
 
 
@@ -87,14 +87,14 @@ class Engine:
             if not device.enabled:
                 continue
             if not device.watches:
-                log.warning("[%s] sin zona calibrada, se omite", device.name)
+                log.warning("[%s] no calibrated zone, skipping", device.name)
                 continue
             thread = threading.Thread(
                 target=self._run_device, args=(device,), name=f"dev-{device.name}", daemon=True
             )
             thread.start()
             self._threads.append(thread)
-        log.info("motor iniciado con %d dispositivo(s)", len(self._threads))
+        log.info("engine started with %d device(s)", len(self._threads))
 
     def join(self, timeout: float | None = None) -> None:
         for thread in self._threads:
@@ -145,7 +145,7 @@ class Engine:
             if frame is None:
                 self._update(
                     device.name,
-                    status="sin conexion",
+                    status="offline",
                     errors=capturer.failures,
                     last_error=capturer.last_error,
                 )
@@ -186,7 +186,7 @@ class Engine:
             self.stop.wait(max(0.0, interval - elapsed))
 
         capturer.close()
-        log.info("[%s] hilo terminado", device.name)
+        log.info("[%s] thread finished", device.name)
 
     def _process_watch(self, device: Device, frame: np.ndarray, ws: _WatchState) -> bool:
         watch = ws.watch
@@ -194,7 +194,7 @@ class Engine:
         top = watch.y
         bottom = int(round(watch.y + watch.pitch * watch.rows))
 
-        # la mascara solo se calcula dentro de la zona vigilada (13x menos pixeles)
+        # the mask is only computed inside the watched zone (13x fewer pixels)
         sub = frame[max(0, top):bottom, max(0, x1):x2]
         if sub.size == 0:
             return False
@@ -227,7 +227,7 @@ class Engine:
         if not ws.initialized:
             ws.confirmed = current
             ws.initialized = True
-            log.info("[%s/%s] estado inicial: %d fila(s)", device.name, watch.name, len(current))
+            log.info("[%s/%s] initial state: %d row(s)", device.name, watch.name, len(current))
             return True
 
         if current == ws.confirmed:
@@ -240,7 +240,7 @@ class Engine:
             ws.pending_at = now
             return True
 
-        # confirmado tras unos milisegundos de estabilidad
+        # confirmed after a few milliseconds of stability
         if now - ws.pending_at < 0.25:
             return True
 
@@ -249,7 +249,7 @@ class Engine:
         ws.confirmed = current
         ws.pending = None
 
-        # descarta lo que pertenece a corporaciones/pilotos conocidos
+        # drop entries that belong to known corporations/pilots
         if self.ignore:
             added = [text for text in added if not self._is_ignored(text)]
             removed = [text for text in removed if not self._is_ignored(text)]
@@ -257,8 +257,8 @@ class Engine:
         if not added and not removed:
             return True
 
-        log.info("[%s/%s] cambio: +%d -%d", device.name, watch.name, len(added), len(removed))
-        self._update(device.name, status="alerta", last_alert=time.time())
+        log.info("[%s/%s] change: +%d -%d", device.name, watch.name, len(added), len(removed))
+        self._update(device.name, status="alert", last_alert=time.time())
         self.alerts.put(
             Alert(
                 device=device.name,

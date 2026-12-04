@@ -1,4 +1,4 @@
-"""Descubrimiento y prueba de emuladores conectados por ADB."""
+"""Discovery and testing of emulators connected over ADB."""
 
 from __future__ import annotations
 
@@ -23,34 +23,34 @@ class AdbEntry:
 
 
 def list_devices(timeout: float = 5.0) -> list[AdbEntry]:
-    """Dispositivos que el servidor ADB conoce (conectados o no)."""
+    """Devices known to the ADB server (connected or not)."""
     import adbutils
 
     try:
         return [AdbEntry(d.serial, d.state) for d in adbutils.adb.list()]
-    except Exception as exc:  # noqa: BLE001 - adb puede no estar en el PATH
-        log.warning("no se pudo listar dispositivos ADB: %s", exc)
+    except Exception as exc:  # noqa: BLE001 - adb may not be on PATH
+        log.warning("could not list ADB devices: %s", exc)
         return []
 
 
 def connect(serial: str, timeout: float = 5.0) -> None:
-    """Asegura la conexion TCP (para emuladores por 127.0.0.1:puerto)."""
+    """Ensure the TCP connection (for emulators at 127.0.0.1:port)."""
     import adbutils
 
     try:
         adbutils.adb.connect(serial, timeout=timeout)
-    except Exception as exc:  # noqa: BLE001 - connect falla si ya estaba conectado
+    except Exception as exc:  # noqa: BLE001 - connect fails when it was already connected
         log.debug("connect(%s): %s", serial, exc)
 
 
 def kill_server() -> None:
-    """Para el servidor ADB empaquetado antes de actualizar (libera adb.exe)."""
+    """Stop the bundled ADB server before updating (releases adb.exe)."""
     import adbutils
 
     try:
         adbutils.adb.server_kill()
-    except Exception as exc:  # noqa: BLE001 - puede no haber servidor arrancado
-        log.debug("no se pudo parar el servidor ADB: %s", exc)
+    except Exception as exc:  # noqa: BLE001 - there may be no server running
+        log.debug("could not stop the ADB server: %s", exc)
 
 
 @dataclass(slots=True)
@@ -64,7 +64,7 @@ class GrabResult:
 
 
 def grab_frame(serial: str) -> GrabResult:
-    """Una captura puntual, para la pantalla de calibracion."""
+    """A single capture, for the calibration screen."""
     connect(serial)
     capturer = Capturer(serial)
     try:
@@ -72,14 +72,14 @@ def grab_frame(serial: str) -> GrabResult:
     finally:
         capturer.close()
     if frame is None:
-        return GrabResult(None, capturer.last_error or "sin respuesta del emulador")
+        return GrabResult(None, capturer.last_error or "no response from the emulator")
     return GrabResult(frame)
 
 
 def default_name(existing: list[str]) -> str:
-    """Nombre libre del estilo 'Emulador 2'."""
+    """A free name such as 'Emulator 2'."""
     used = {name.strip().lower() for name in existing}
     index = 1
-    while f"emulador {index}" in used:
+    while f"emulator {index}" in used:
         index += 1
-    return f"Emulador {index}"
+    return f"Emulator {index}"

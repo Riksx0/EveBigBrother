@@ -1,3 +1,3 @@
-"""EveBigBrother: monitoreo pasivo de emuladores con alertas a Discord."""
+"""EveBigBrother: passive emulator monitoring with Discord alerts."""
 
-__version__ = "3.2.0"
+__version__ = "3.3.0"

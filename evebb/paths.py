@@ -1,10 +1,10 @@
-"""Rutas de la aplicacion, compatibles con ejecucion normal y con PyInstaller.
+"""Application paths, compatible with normal runs and with PyInstaller.
 
-- Recursos de solo lectura (tessdata, iconos, config por defecto): dentro del
-  ejecutable (sys._MEIPASS) o en la raiz del proyecto en desarrollo.
-- Datos del usuario (config, .env, logs): junto al codigo en desarrollo y en
-  %APPDATA%\\EveBigBrother cuando esta empaquetado, para que el .exe funcione
-  aunque este instalado en Program Files.
+- Read-only resources (tessdata, icons, default config): inside the
+  executable (sys._MEIPASS) or in the project root during development.
+- User data (config, .env, logs): next to the code in development and in
+  %APPDATA%\\EveBigBrother when packaged, so the .exe works even when
+  installed in Program Files.
 """
 
 from __future__ import annotations
@@ -22,14 +22,14 @@ def is_frozen() -> bool:
 
 
 def resource_dir() -> Path:
-    """Donde viven los recursos empaquetados (solo lectura)."""
+    """Where the packaged resources live (read-only)."""
     if is_frozen():
         return Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
     return Path(__file__).resolve().parent.parent
 
 
 def data_dir() -> Path:
-    """Donde viven los archivos que el usuario puede editar."""
+    """Where the files the user can edit live."""
     if is_frozen():
         base = Path(os.environ.get("APPDATA") or Path.home()) / APP_NAME
     else:
@@ -46,7 +46,7 @@ def _bootstrap(target: Path, source: Path) -> Path:
 
 
 def config_path() -> Path:
-    """settings.toml editable por el usuario."""
+    """User-editable settings.toml."""
     if is_frozen():
         return _bootstrap(data_dir() / "settings.toml", resource_dir() / "config" / "settings.toml")
     return resource_dir() / "config" / "settings.toml"

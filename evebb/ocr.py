@@ -1,4 +1,4 @@
-"""OCR in-process con pool acotado y cache por firma de fila."""
+"""In-process OCR with a bounded pool and per-row signature cache."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ def normalize(text: str) -> str:
     text = _SPACES.sub(" ", text).strip()
     tokens = text.split()
 
-    # basura de borde: caracteres sueltos y numeros de distancia al principio
+    # edge noise: stray characters and distance numbers at the start
     while tokens and (len(tokens[0]) == 1 or tokens[0].isdigit()) and len(tokens) > 1:
         tokens.pop(0)
     while tokens and len(tokens[-1]) == 1 and not tokens[-1].isdigit():
@@ -29,10 +29,10 @@ def normalize(text: str) -> str:
 
 
 class Ocr:
-    """Reutiliza instancias de Tesseract (no thread-safe) mediante un pool."""
+    """Reuse Tesseract instances (not thread-safe) through a pool."""
 
     def __init__(self, tessdata: Path, workers: int = 2) -> None:
-        # import perezoso: permite usar el resto del paquete sin Tesseract
+        # lazy import: lets the rest of the package run without Tesseract
         from tesserocr import OEM, PSM, PyTessBaseAPI
 
         self._pool: Queue = Queue()

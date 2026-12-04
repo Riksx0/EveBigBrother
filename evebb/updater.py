@@ -1,13 +1,13 @@
-"""Comprobacion y aplicacion de actualizaciones.
+"""Update checking and application.
 
-La app distribuida es un onedir de PyInstaller. Al arrancar consulta la ultima
-release de GitHub; si hay una version mas nueva y trae un `.zip` del programa,
-el usuario solo pulsa «Actualizar»: se descarga, un script de PowerShell espera
-a que la app cierre, reemplaza los archivos y vuelve a abrir el ejecutable.
+The distributed app is a PyInstaller onedir. At startup it queries the latest
+GitHub release; if there is a newer version with a `.zip` of the program, the
+user only presses “Update”: it downloads, a PowerShell script waits for the
+app to close, replaces the files and reopens the executable.
 
-Variables de entorno utiles:
-- ``EVEBB_DISABLE_UPDATE=1``  desactiva la comprobacion.
-- ``EVEBB_UPDATE_URL=...``    manifiesto JSON alternativo (pruebas/self-host).
+Useful environment variables:
+- ``EVEBB_DISABLE_UPDATE=1``  disables the check.
+- ``EVEBB_UPDATE_URL=...``    alternative JSON manifest (testing/self-host).
 """
 
 from __future__ import annotations
@@ -54,7 +54,7 @@ class UpdateInfo:
 
 
 def parse_version(text: str) -> tuple[int, int, int]:
-    """'v3.1.2' -> (3, 1, 2); tolera sufijos como '-beta' y fechas."""
+    """'v3.1.2' -> (3, 1, 2); tolerates suffixes like '-beta' and dates."""
     numbers = [int(part) for part in re.findall(r"\d+", text or "")[:3]]
     while len(numbers) < 3:
         numbers.append(0)
@@ -69,27 +69,27 @@ def is_newer(remote: str, local: str = __version__) -> bool:
 
 
 def updates_supported() -> bool:
-    """Solo el .exe empaquetado puede reemplazarse a si mismo."""
+    """Only the packaged .exe can replace itself."""
     return paths.is_frozen() and not os.environ.get("EVEBB_DISABLE_UPDATE")
 
 
 def check_for_update(timeout: float = TIMEOUT) -> UpdateInfo | None:
-    """Devuelve la actualizacion disponible o None si no hay/estamos offline."""
+    """Return the available update, or None if there is none/we are offline."""
     if not updates_supported():
         return None
 
     custom = os.environ.get("EVEBB_UPDATE_URL", "").strip()
     try:
         info = _from_manifest(custom, timeout) if custom else _from_github(timeout)
-    except Exception as exc:  # noqa: BLE001 - sin red no se molesta al usuario
-        log.info("no se pudo comprobar actualizaciones: %s", exc)
+    except Exception as exc:  # noqa: BLE001 - no network: do not bother the user
+        log.info("could not check for updates: %s", exc)
         return None
 
     if info is None or not info.url:
         return None
     if not is_newer(info.version):
         return None
-    log.info("actualizacion disponible: %s (actual %s)", info.version, __version__)
+    log.info("update available: %s (current %s)", info.version, __version__)
     return info
 
 
@@ -131,7 +131,7 @@ def _from_manifest(url: str, timeout: float) -> UpdateInfo | None:
 
 
 def pick_asset(assets: list[dict]) -> dict | None:
-    """Elige el .zip de Windows de la release."""
+    """Pick the Windows .zip from the release."""
     zips = [asset for asset in assets if str(asset.get("name", "")).lower().endswith(".zip")]
     if not zips:
         return None
@@ -165,7 +165,7 @@ def download(info: UpdateInfo, dest: Path, progress: Progress | None = None) -> 
 
 
 def extract(zip_path: Path, workdir: Path) -> Path:
-    """Descomprime la release y devuelve la carpeta que contiene el .exe."""
+    """Extract the release and return the folder that contains the .exe."""
     target = workdir / "new"
     if target.exists():
         shutil.rmtree(target, ignore_errors=True)
@@ -176,7 +176,7 @@ def extract(zip_path: Path, workdir: Path) -> Path:
         for member in archive.infolist():
             destination = (target / member.filename).resolve()
             if root not in destination.parents and destination != root:
-                raise RuntimeError("el zip de actualizacion contiene rutas no seguras")
+                raise RuntimeError("the update zip contains unsafe paths")
         archive.extractall(target)
 
     return find_exe_root(target)
@@ -188,7 +188,7 @@ def find_exe_root(base: Path) -> Path:
         return base
     candidates = [path.parent for path in base.rglob(EXE_NAME)]
     if not candidates:
-        raise RuntimeError(f"el paquete de actualizacion no contiene {EXE_NAME}")
+        raise RuntimeError(f"the update package does not contain {EXE_NAME}")
     return min(candidates, key=lambda path: len(path.parts))
 
 
@@ -209,11 +209,11 @@ function Write-Log([string]$message) {
     try { "$(Get-Date -Format o) $message" | Out-File -Append -Encoding utf8 -FilePath $log } catch {}
 }
 
-Write-Log "esperando a que cierre EveBigBrother (pid $waitPid)"
+Write-Log "waiting for EveBigBrother to close (pid $waitPid)"
 while (Get-Process -Id $waitPid -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 400 }
 Start-Sleep -Milliseconds 800
 
-# el adb empaquetado puede seguir vivo y bloquear _internal\adbutils\...\adb.exe
+# the bundled adb may still be alive and lock _internal\adbutils\...\adb.exe
 Get-Process adb -ErrorAction SilentlyContinue |
     Where-Object { $_.Path -and $_.Path.StartsWith($target, [System.StringComparison]::OrdinalIgnoreCase) } |
     Stop-Process -Force -ErrorAction SilentlyContinue
@@ -221,15 +221,15 @@ Start-Sleep -Milliseconds 500
 
 $ok = $false
 for ($attempt = 1; $attempt -le 5 -and -not $ok; $attempt++) {
-    Write-Log "copiando archivos (intento $attempt)"
+    Write-Log "copying files (attempt $attempt)"
     robocopy $source $target /MIR /R:3 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
     if ($LASTEXITCODE -lt 8) { $ok = $true } else { Start-Sleep -Seconds 2 }
 }
 
 if ($ok) {
-    Write-Log "actualizacion aplicada; reiniciando"
+    Write-Log "update applied; restarting"
 } else {
-    Write-Log "no se pudo copiar (robocopy $LASTEXITCODE); se abre la version anterior"
+    Write-Log "could not copy (robocopy $LASTEXITCODE); opening the previous version"
 }
 Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe)
 
@@ -254,7 +254,7 @@ def make_update_script(staging: Path, install: Path, pid: int, log_path: Path) -
 
 
 def apply_update(staging: Path, install: Path, pid: int) -> Path:
-    """Lanza el script que reemplaza la app cuando el proceso actual termine."""
+    """Launch the script that replaces the app when the current process ends."""
     workdir = staging.parent
     script = workdir / "apply_update.ps1"
     log_path = workdir / "update.log"
@@ -276,12 +276,12 @@ def apply_update(staging: Path, install: Path, pid: int) -> Path:
         creationflags=creationflags,
         close_fds=True,
     )
-    log.info("actualizador lanzado; cerrando para reiniciar en la nueva version")
+    log.info("updater launched; closing to restart on the new version")
     return script
 
 
 def new_workdir() -> Path:
-    """Carpeta temporal nueva; limpia restos de actualizaciones antiguas."""
+    """New temp folder; cleans leftovers from old updates."""
     base = Path(tempfile.gettempdir())
     cutoff = time.time() - 24 * 3600
     for old in base.glob("evebb-update-*"):

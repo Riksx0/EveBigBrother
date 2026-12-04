@@ -1,8 +1,8 @@
-"""Calibracion asistida: deduce la rejilla de filas a partir de un recorte.
+"""Assisted calibration: infer the row grid from a crop.
 
-El usuario solo dibuja un rectangulo alrededor de la lista de nombres; de ahi se
-sacan `y`, `pitch` y `rows` mirando donde hay texto en la mascara, sin escribir
-numeros a mano ni asumir una resolucion concreta.
+The user only draws a rectangle around the list of names; from there `y`,
+`pitch` and `rows` are derived by looking at where the mask has text, without
+typing numbers by hand or assuming a specific resolution.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from .config import Watch
 @dataclass(slots=True)
 class Calibration:
     watch: Watch
-    bands: list[tuple[int, int]]  # franjas de texto en coordenadas absolutas
+    bands: list[tuple[int, int]]  # text bands in absolute coordinates
     used: bool = True
 
 
@@ -29,7 +29,7 @@ def find_bands(
     max_gap: int = 4,
     threshold_ratio: float = 0.04,
 ) -> list[tuple[int, int]]:
-    """Franjas horizontales con texto en una mascara (255 = texto)."""
+    """Horizontal bands with text in a mask (255 = text)."""
     if mask.size == 0:
         return []
 
@@ -38,7 +38,7 @@ def find_bands(
     if peak <= 0:
         return []
 
-    # el umbral relativo ignora el ruido de una o dos motas sueltas
+    # the relative threshold ignores the noise of one or two stray specks
     active = profile > max(1.5, peak * threshold_ratio)
 
     runs: list[list[int]] = []
@@ -68,16 +68,16 @@ def widest_column_run(
     max_gap: int = 6,
     min_density: int = 3,
 ) -> tuple[int, int] | None:
-    """Columnas con mas texto de la mascara, como (izquierda, derecha).
+    """Columns with the most text in the mask, as (left, right).
 
-    Sirve para descartar los numeros de distancia y los iconos cuando el usuario
-    dibuja el recuadro demasiado ancho: los nombres forman el bloque mas ancho.
+    Used to discard distance numbers and icons when the user draws the box too
+    wide: the names form the widest block.
     """
     if mask.size == 0:
         return None
 
     density = (mask > 0).sum(axis=0)
-    best: tuple[int, int, int] | None = None  # (pixeles, izq, der)
+    best: tuple[int, int, int] | None = None  # (pixels, left, right)
     start: int | None = None
     gap = 0
     for x, value in enumerate(density):
@@ -109,13 +109,13 @@ def widest_column_run(
 
 
 def infer_grid(tops: list[int]) -> tuple[float, float, int]:
-    """Deduce (y, pitch, filas) de las franjas de texto detectadas.
+    """Infer (y, pitch, rows) from the detected text bands.
 
-    Prueba como paso todos los huecos entre franjas (y sus divisores, por si
-    falta una fila intermedia) y se queda con la rejilla que explica mas
-    franjas; en caso de empate gana el paso mayor (evita rejillas fantasma).
-    Las filas que falten *entre* las detectadas se rellenan, de modo que una
-    fila transitoriamente apagada no reduce el numero de filas vigiladas.
+    Tries every gap between bands as the pitch (and its divisors, in case an
+    intermediate row is missing) and keeps the grid that explains the most
+    bands; on a tie the larger pitch wins (avoids phantom grids).
+    Missing rows *between* detected ones are filled in, so a temporarily
+    empty row does not reduce the number of watched rows.
     """
     if not tops:
         return 0.0, 0.0, 0
@@ -164,10 +164,10 @@ def calibrate(
     frame: np.ndarray,
     rect: tuple[int, int, int, int],
     *,
-    name: str = "naves",
+    name: str = "ships",
     ocr: bool = True,
 ) -> Calibration | None:
-    """Convierte un rectangulo dibujado por el usuario en una `Watch`."""
+    """Turn a rectangle drawn by the user into a `Watch`."""
     height, width = frame.shape[:2]
     x1, y1, x2, y2 = rect
     x1, x2 = sorted((max(0, min(x1, width)), max(0, min(x2, width))))
@@ -177,8 +177,8 @@ def calibrate(
 
     mask = vision.text_mask(frame[y1:y2, x1:x2])
 
-    # si el recuadro incluia numeros de distancia o iconos, quedarse con el
-    # bloque de columnas donde estan los nombres antes de medir las filas
+    # if the box included distance numbers or icons, keep the column block
+    # where the names are before measuring the rows
     columns = widest_column_run(mask)
     if columns is not None:
         left, right = columns
@@ -197,10 +197,10 @@ def calibrate(
     y, pitch, rows = infer_grid(tops)
 
     if pitch <= 0:
-        # una sola fila: no hay forma de saber el paso; usa el alto de la franja + aire
+        # a single row: the pitch cannot be known; use the band height + padding
         pitch = float(max(heights) + 8)
 
-    # descarta cabeceras o franjas a medias (no encajan en la rejilla)
+    # drop headers or partial bands (they do not fit the grid)
     tolerance = max(3.0, pitch * 0.12)
     bands = [
         band
@@ -208,8 +208,8 @@ def calibrate(
         if abs((band[0] - y) - round((band[0] - y) / pitch) * pitch) <= tolerance
     ]
 
-    # afina las columnas usando solo las filas validas (evita que la cabecera
-    # "naves" ensanche el recorte hacia el icono)
+    # refine the columns using only the valid rows (keeps the header
+    # "ships" from widening the crop towards the icon)
     row_mask = np.zeros_like(mask)
     for top, bottom in bands:
         row_mask[top - y1 : bottom - y1] = mask[top - y1 : bottom - y1]
@@ -217,15 +217,15 @@ def calibrate(
     if columns is not None:
         left, right = columns
         new_x1 = max(x1, x1 + left - 2)
-        # el borde derecho se deja holgado (los nombres mas largos pueden no
-        # estar en esa captura), pero sin llegar a la barra de scroll
+        # the right edge is left loose (longer names may not be in that
+        # capture), but without reaching the scrollbar
         new_x2 = min(x2, max(x1 + right + 12, new_x1 + 124))
         if new_x2 - new_x1 >= 20:
             x1, x2 = new_x1, new_x2
 
-    # vigilar tambien algun hueco vacio bajo la ultima fila visible: al calibrar
-    # la lista puede tener menos naves que huecos, y queremos detectar las que
-    # aparezcan despues. Si el recuadro se dibujo muy alto no se inventan filas.
+    # also watch some empty slots below the last visible row: while calibrating
+    # the list may have fewer ships than slots, and we want to detect the ones
+    # that appear later. If the box was drawn too tall, rows are not invented.
     max_rows = max(1, int((y2 - y) // pitch))
     if len(tops) >= 2:
         rows = max(rows, min(max_rows, rows + 2))
@@ -233,8 +233,8 @@ def calibrate(
         rows = 1
     rows = max(1, min(rows, 24))
 
-    # el recorte de OCR debe cubrir nombre + tipo de nave (segunda linea en color,
-    # que la mascara no ve), sin invadir la fila siguiente
+    # the OCR crop must cover name + ship type (second line in color, which
+    # the mask does not see), without spilling into the next row
     row_height = int(round(pitch)) - 14
     row_height = max(12, min(row_height, int(round(pitch)) - 2))
 
@@ -251,7 +251,7 @@ def calibrate(
 
 
 def preview_boxes(watch: Watch, frame_height: int) -> list[tuple[int, int, int, int]]:
-    """Cajas absolutas de cada fila, recortadas al alto del frame."""
+    """Absolute boxes for each row, clipped to the frame height."""
     boxes = []
     for index in range(watch.rows):
         top = int(round(watch.y + index * watch.pitch))

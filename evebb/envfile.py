@@ -1,4 +1,4 @@
-"""Lectura y escritura del `.env` (webhook de Discord)."""
+"""Reading and writing of `.env` (Discord webhook)."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ def webhook() -> str:
 
 
 def write_webhook(value: str, path: Path | None = None) -> None:
-    """Guarda el webhook conservando el resto de claves."""
+    """Save the webhook while keeping the other keys."""
     path = path or paths.env_path()
     data = read_env(path)
     data["DISCORD_WEBHOOK"] = value.strip()

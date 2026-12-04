@@ -1,4 +1,4 @@
-"""Controlador de la aplicacion: pantalla de inicio -> camaras -> inicio."""
+"""Application controller: setup screen -> cameras -> setup."""
 
 from __future__ import annotations
 
@@ -67,7 +67,7 @@ class App:
 
         active = [device for device in settings.devices if device.enabled and device.watches]
         if not active:
-            log.error("no hay emuladores calibrados; no se arrancan camaras")
+            log.error("no calibrated emulators; cameras not started")
             return
 
         workers = max(1, min(8, 2 * len(active)))
@@ -119,7 +119,7 @@ class App:
             total = hits + misses
             ratio = (hits / total * 100) if total else 0.0
             log.info(
-                "camaras detenidas | %d alerta(s) enviada(s) | ocr %d llamadas (%.0f%% cache)",
+                "cameras stopped | %d alert(s) sent | ocr %d calls (%.0f%% cache)",
                 self.notifier.sent if self.notifier else 0,
                 total,
                 ratio,
@@ -144,7 +144,7 @@ class App:
     # -------------------------------------------------------------- interno
 
     def _check_updates(self) -> None:
-        """Comprueba si hay una version nueva sin bloquear el arranque."""
+        """Check for a new version without blocking startup."""
         if not updater.updates_supported():
             return
 
@@ -171,4 +171,4 @@ class App:
             self._update_dialog = None
 
     def _tk_error(self, exc_type, value, traceback) -> None:
-        log.error("error de interfaz: %s", value, exc_info=(exc_type, value, traceback))
+        log.error("UI error: %s", value, exc_info=(exc_type, value, traceback))

@@ -1,7 +1,7 @@
-"""Overlay opcional: marco que brilla sobre la zona analizada del emulador.
+"""Optional overlay: a glowing frame over the analyzed area of the emulator.
 
-Solo se activa si el dispositivo tiene `window_title` en la configuracion.
-La ventana es transparente y click-through: el juego sigue recibiendo el raton.
+Only enabled when the device has `window_title` in the configuration.
+The window is transparent and click-through: the game still receives the mouse.
 """
 
 from __future__ import annotations
@@ -56,7 +56,7 @@ def _client_origin(hwnd: int) -> tuple[int, int, int, int] | None:
 
 
 class Overlay:
-    """Una ventana flotante por dispositivo."""
+    """One floating window per device."""
 
     def __init__(self, root: tk.Tk, device: Device, watches: list[Watch], framebuffer: tuple[int, int]):
         self.root = root
@@ -72,7 +72,7 @@ class Overlay:
         hwnd = _find_window(self.device.window_title)
         if hwnd is None:
             if not self._missing_logged:
-                log.warning("overlay: no encuentro la ventana '%s'", self.device.window_title)
+                log.warning("overlay: cannot find window '%s'", self.device.window_title)
                 self._missing_logged = True
             self._hide()
             return
@@ -96,7 +96,7 @@ class Overlay:
         sx = width / self.fb_w
         sy = height / self.fb_h
 
-        # pulso: brillo entre 90 y 255
+        # pulse: brightness between 90 and 255
         level = int(90 + 165 * abs(phase))
         color = f"#{level:02x}{(level // 2 + 60):02x}ff"
 

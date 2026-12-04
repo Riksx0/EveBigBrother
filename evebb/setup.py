@@ -1,4 +1,4 @@
-﻿"""Pantalla de inicio: elegir emuladores, calibrar la zona y arrancar camaras."""
+﻿"""Setup screen: pick emulators, calibrate the zone and start the cameras."""
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ from .theme import (
 
 log = logging.getLogger(__name__)
 
-# puertos habituales de emuladores conocidos; se prueban en segundo plano
+# common ports of known emulators; probed in the background
 COMMON_PORTS = (5585, 5555, 5557, 21503, 62001, 62025, 62026)
 
 CANVAS_W = 672
@@ -41,7 +41,7 @@ CANVAS_H = 378
 
 
 def _center_on(window: tk.Toplevel, parent: tk.Misc) -> None:
-    """Coloca un dialogo centrado sobre la ventana principal."""
+    """Center a dialog over the main window."""
     root = parent.winfo_toplevel()
     root.update_idletasks()
     window.update_idletasks()
@@ -67,7 +67,7 @@ class SetupScreen(tk.Frame):
 
         self.after(250, self._scan)
 
-    def destroy(self) -> None:  # noqa: A003 - mismo nombre que tkinter
+    def destroy(self) -> None:  # noqa: A003 - same name as tkinter
         self._alive = False
         super().destroy()
 
@@ -77,7 +77,7 @@ class SetupScreen(tk.Frame):
         bar = tk.Frame(self, bg=BG)
         bar.pack(fill="x", padx=14, pady=(12, 2))
         tk.Label(bar, text="EveBigBrother", fg=ACCENT, bg=BG, font=(MONO, 14, "bold")).pack(side="left")
-        tk.Label(bar, text="solo lectura · deteccion + alertas", fg=MUTED, bg=BG, font=(FONT, 8)).pack(
+        tk.Label(bar, text="read-only · detection + alerts", fg=MUTED, bg=BG, font=(FONT, 8)).pack(
             side="left", padx=10
         )
         tk.Label(bar, text=f"v{APP_VERSION}", fg=MUTED, bg=BG, font=(MONO, 8)).pack(side="right")
@@ -86,7 +86,7 @@ class SetupScreen(tk.Frame):
         sub.pack(fill="x", padx=14, pady=(0, 6))
         tk.Label(
             sub,
-            text="1. conecta tus emuladores   2. calibra la lista de nombres   3. START CAMERAS",
+            text="1. connect your emulators   2. calibrate the name list   3. START CAMERAS",
             fg=MUTED,
             bg=BG,
             font=(FONT, 9),
@@ -98,10 +98,10 @@ class SetupScreen(tk.Frame):
 
         head = tk.Frame(box, bg=PANEL)
         head.pack(fill="x", padx=10, pady=(8, 4))
-        tk.Label(head, text="Emuladores", fg=TEXT, bg=PANEL, font=(FONT, 10, "bold")).pack(side="left")
-        self.scan_button = button(head, "Buscar emuladores", self._scan, fg=ACCENT)
+        tk.Label(head, text="Emulators", fg=TEXT, bg=PANEL, font=(FONT, 10, "bold")).pack(side="left")
+        self.scan_button = button(head, "Scan for emulators", self._scan, fg=ACCENT)
         self.scan_button.pack(side="right")
-        self.add_button = button(head, "Añadir manual", self._add_manual)
+        self.add_button = button(head, "Add manually", self._add_manual)
         self.add_button.pack(side="right", padx=6)
 
         self.list_frame = tk.Frame(box, bg=PANEL)
@@ -125,7 +125,7 @@ class SetupScreen(tk.Frame):
 
         hook = tk.Frame(footer, bg=BG)
         hook.pack(fill="x", pady=(0, 8))
-        tk.Label(hook, text="Webhook de Discord", fg=MUTED, bg=BG, font=(FONT, 8)).pack(anchor="w")
+        tk.Label(hook, text="Discord webhook", fg=MUTED, bg=BG, font=(FONT, 8)).pack(anchor="w")
         line = tk.Frame(hook, bg=BG)
         line.pack(fill="x")
         self.webhook_var = tk.StringVar(value=envfile.webhook())
@@ -139,7 +139,7 @@ class SetupScreen(tk.Frame):
             font=(MONO, 8),
         )
         self.webhook_entry.pack(side="left", fill="x", expand=True, ipady=5)
-        self.test_button = button(line, "Probar", self._test_webhook)
+        self.test_button = button(line, "Test", self._test_webhook)
         self.test_button.pack(side="left", padx=(6, 0))
 
         start = button(footer, "START CAMERAS", self._start, fg="#0d1117", bg=OK, padx=24)
@@ -150,7 +150,7 @@ class SetupScreen(tk.Frame):
         self.footer_status = tk.Label(footer, text="", fg=MUTED, bg=BG, font=(FONT, 8))
         self.footer_status.pack(anchor="w", pady=(6, 0))
 
-    # ------------------------------------------------------------- listado
+    # ----------------------------------------------------------------- list
 
     def refresh(self) -> None:
         self.settings = self.app.settings
@@ -161,7 +161,7 @@ class SetupScreen(tk.Frame):
         if not self.settings.devices:
             tk.Label(
                 self.list_frame,
-                text="Todavía no hay emuladores.\nUsa «Buscar emuladores» o «Añadir manual».",
+                text="No emulators yet.\nUse “Scan for emulators” or “Add manually”.",
                 fg=MUTED,
                 bg=PANEL,
                 font=(FONT, 9),
@@ -179,10 +179,10 @@ class SetupScreen(tk.Frame):
         inner = tk.Frame(row, bg=PANEL_ALT)
         inner.pack(fill="x", padx=8, pady=6)
 
-        connected = self._status.get(device.serial, "desconocido")
+        connected = self._status.get(device.serial, "unknown")
         calibrated = bool(device.watches)
-        colour = OK if connected == "conectado" and calibrated else ALERT if calibrated else MUTED
-        if connected == "sin conexion":
+        colour = OK if connected == "connected" and calibrated else ALERT if calibrated else MUTED
+        if connected == "offline":
             colour = ERROR
 
         tk.Label(inner, text="●", fg=colour, bg=PANEL_ALT, font=(MONO, 11)).pack(side="left")
@@ -210,16 +210,16 @@ class SetupScreen(tk.Frame):
         tk.Label(inner, text=device.serial, fg=MUTED, bg=PANEL_ALT, font=(MONO, 8)).pack(side="left")
 
         zone = device.watches[0] if device.watches else None
-        zone_text = f"{zone.rows} filas · paso {zone.pitch:g} px" if zone else "sin calibrar"
+        zone_text = f"{zone.rows} rows · pitch {zone.pitch:g} px" if zone else "not calibrated"
         tk.Label(inner, text=f"·  {zone_text}", fg=OK if zone else ALERT, bg=PANEL_ALT, font=(MONO, 8)).pack(
             side="left", padx=8
         )
 
-        remove = button(inner, "Quitar", lambda: self._remove(device), fg=ERROR, bg=PANEL_ALT, padx=8)
+        remove = button(inner, "Remove", lambda: self._remove(device), fg=ERROR, bg=PANEL_ALT, padx=8)
         remove.pack(side="right")
         calibrate = button(
             inner,
-            "Calibrar" if not zone else "Recalibrar",
+            "Calibrate" if not zone else "Recalibrate",
             lambda: self._calibrate(device),
             fg=ACCENT,
             bg=PANEL_ALT,
@@ -229,14 +229,14 @@ class SetupScreen(tk.Frame):
 
         return row
 
-    # ------------------------------------------------------------- acciones
+    # --------------------------------------------------------------- actions
 
     def _scan(self) -> None:
         if self._scanning or not self._alive:
             return
         self._scanning = True
-        self.scan_button.configure(state="disabled", text="Buscando…")
-        self.hint.configure(text="buscando emuladores en el servidor ADB…")
+        self.scan_button.configure(state="disabled", text="Scanning…")
+        self.hint.configure(text="scanning for emulators on the ADB server…")
 
         def work() -> None:
             entries = devices.list_devices()
@@ -255,14 +255,14 @@ class SetupScreen(tk.Frame):
         if not self._alive:
             return
         self._scanning = False
-        self.scan_button.configure(state="normal", text="Buscar emuladores")
+        self.scan_button.configure(state="normal", text="Scan for emulators")
 
         self._status.clear()
         for entry in entries:
             if entry.online:
-                self._status[entry.serial] = "conectado"
+                self._status[entry.serial] = "connected"
             elif entry.state in ("offline", "unauthorized"):
-                self._status[entry.serial] = "sin conexion"
+                self._status[entry.serial] = "offline"
 
         known = {device.serial for device in self.settings.devices}
         added = 0
@@ -277,26 +277,26 @@ class SetupScreen(tk.Frame):
                 added += 1
 
         self.refresh()
-        online = sum(1 for state in self._status.values() if state == "conectado")
+        online = sum(1 for state in self._status.values() if state == "connected")
         if online == 0:
             self.hint.configure(
                 text=(
-                    "No se encontró ningún emulador encendido. Abre el emulador, activa la depuración ADB "
-                    "y vuelve a pulsar «Buscar emuladores»."
+                    "No running emulator was found. Open the emulator, enable ADB debugging "
+                    "and press “Scan for emulators” again."
                 )
             )
         else:
             self.hint.configure(
-                text=f"{online} emulador(es) conectado(s)."
-                + (f" Se añadieron {added} nuevo(s)." if added else "")
-                + "  Pulsa «Calibrar» en cada uno y dibuja un recuadro sobre la lista completa de nombres."
+                text=f"{online} emulator(s) connected."
+                + (f" {added} new one(s) added." if added else "")
+                + "  Press “Calibrate” on each one and draw a box around the full list of names."
             )
 
     def _add_manual(self) -> None:
         ManualDialog(self, self.settings, self.refresh)
 
     def _remove(self, device: Device) -> None:
-        if not messagebox.askyesno("Quitar emulador", f"¿Quitar «{device.name}» de la lista?"):
+        if not messagebox.askyesno("Remove emulator", f"Remove “{device.name}” from the list?"):
             return
         self.settings.devices = [d for d in self.settings.devices if d is not device]
         self.refresh()
@@ -309,17 +309,17 @@ class SetupScreen(tk.Frame):
     def _test_webhook(self) -> None:
         hook = self.webhook_var.get().strip()
         if not hook.startswith("https://discord.com/api/webhooks/"):
-            messagebox.showerror("Webhook", "Pega la URL completa del webhook de Discord.")
+            messagebox.showerror("Webhook", "Paste the full Discord webhook URL.")
             return
 
-        self.test_button.configure(state="disabled", text="Enviando…")
-        self.footer_status.configure(text="enviando mensaje de prueba…", fg=MUTED)
+        self.test_button.configure(state="disabled", text="Sending…")
+        self.footer_status.configure(text="sending test message…", fg=MUTED)
 
         def work() -> None:
             try:
                 response = requests.post(
                     hook,
-                    data={"content": "**EveBigBrother** · prueba de conexión ✅"},
+                    data={"content": "**EveBigBrother** · connection test ✅"},
                     timeout=10,
                 )
                 ok = response.status_code in (200, 204)
@@ -334,53 +334,53 @@ class SetupScreen(tk.Frame):
     def _test_done(self, ok: bool, detail: str) -> None:
         if not self._alive:
             return
-        self.test_button.configure(state="normal", text="Probar")
+        self.test_button.configure(state="normal", text="Test")
         if ok:
-            self.footer_status.configure(text="✓ mensaje enviado; revisa tu canal de Discord", fg=OK)
+            self.footer_status.configure(text="✓ message sent; check your Discord channel", fg=OK)
         else:
-            self.footer_status.configure(text=f"✗ no se pudo enviar: {detail}", fg=ERROR)
+            self.footer_status.configure(text=f"✗ could not send: {detail}", fg=ERROR)
 
     # ---------------------------------------------------------------- start
 
     def _start(self) -> None:
         if not self.settings.devices:
-            messagebox.showerror("Sin emuladores", "Añade al menos un emulador antes de arrancar.")
+            messagebox.showerror("No emulators", "Add at least one emulator before starting.")
             return
 
         missing = [d.name for d in self.settings.devices if not d.watches]
         if missing:
             messagebox.showerror(
-                "Falta calibrar",
-                "Estos emuladores no tienen zona dibujada:\n\n"
+                "Not calibrated",
+                "These emulators have no zone drawn:\n\n"
                 + "\n".join(f"· {name}" for name in missing)
-                + "\n\nPulsa «Calibrar» en cada uno.",
+                + "\n\nPress “Calibrate” on each one.",
             )
             return
 
         hook = self.webhook_var.get().strip()
         if hook and not hook.startswith("https://discord.com/api/webhooks/"):
-            messagebox.showerror("Webhook", "La URL del webhook no parece válida.")
+            messagebox.showerror("Webhook", "The webhook URL does not look valid.")
             return
         if not hook and not messagebox.askyesno(
-            "Sin webhook",
-            "No hay webhook configurado.\n\nEl programa detectará cambios y los mostrará en "
-            "pantalla, pero no enviará alertas a Discord.\n\n¿Arrancar igualmente?",
+            "No webhook",
+            "No webhook configured.\n\nThe program will detect changes and show them on "
+            "screen, but it will not send alerts to Discord.\n\nStart anyway?",
         ):
             return
 
-        # guarda nombres/zonas y el webhook para la proxima vez
+        # save names/zones and the webhook for next time
         try:
             envfile.write_webhook(hook)
         except OSError as exc:
-            log.warning("no se pudo guardar el webhook: %s", exc)
+            log.warning("could not save the webhook: %s", exc)
         try:
             saved = config.save(self.settings, self.app.config_path)
-            log.info("configuracion guardada en %s", saved)
+            log.info("configuration saved to %s", saved)
         except OSError as exc:
-            messagebox.showerror("Configuración", f"No se pudo guardar la configuración:\n{exc}")
+            messagebox.showerror("Configuration", f"Could not save the configuration:\n{exc}")
             return
 
-        self.footer_status.configure(text="arrancando camaras…", fg=MUTED)
+        self.footer_status.configure(text="starting cameras…", fg=MUTED)
         self.update_idletasks()
         self.app.start_cameras(self.settings, hook)
 
@@ -390,7 +390,7 @@ class ManualDialog(tk.Toplevel):
         super().__init__(parent)
         self.settings = settings
         self.on_saved = on_saved
-        self.title("Añadir emulador")
+        self.title("Add emulator")
         self.configure(bg=BG)
         self.resizable(False, False)
         self.transient(parent.winfo_toplevel())
@@ -398,7 +398,7 @@ class ManualDialog(tk.Toplevel):
         body = tk.Frame(self, bg=BG)
         body.pack(padx=16, pady=14, fill="both", expand=True)
 
-        tk.Label(body, text="Serial ADB", fg=MUTED, bg=BG, font=(FONT, 8)).grid(row=0, column=0, sticky="w")
+        tk.Label(body, text="ADB serial", fg=MUTED, bg=BG, font=(FONT, 8)).grid(row=0, column=0, sticky="w")
         self.serial_var = tk.StringVar(value="127.0.0.1:")
         serial = tk.Entry(
             body,
@@ -412,7 +412,7 @@ class ManualDialog(tk.Toplevel):
         )
         serial.grid(row=1, column=0, columnspan=2, sticky="we", ipady=5, pady=(2, 10))
 
-        tk.Label(body, text="Nombre", fg=MUTED, bg=BG, font=(FONT, 8)).grid(row=2, column=0, sticky="w")
+        tk.Label(body, text="Name", fg=MUTED, bg=BG, font=(FONT, 8)).grid(row=2, column=0, sticky="w")
         self.name_var = tk.StringVar(value=devices.default_name([d.name for d in settings.devices]))
         name = tk.Entry(
             body,
@@ -429,12 +429,12 @@ class ManualDialog(tk.Toplevel):
         self.status = tk.Label(body, text="", fg=MUTED, bg=BG, font=(FONT, 8), wraplength=360, justify="left")
         self.status.grid(row=4, column=0, columnspan=2, sticky="w", pady=(0, 8))
 
-        test = button(body, "Probar conexión", self._test, fg=ACCENT)
+        test = button(body, "Test connection", self._test, fg=ACCENT)
         test.grid(row=5, column=0, sticky="w")
         actions = tk.Frame(body, bg=BG)
         actions.grid(row=5, column=1, sticky="e")
-        button(actions, "Cancelar", self.destroy).pack(side="left", padx=4)
-        self.add = button(actions, "Añadir", self._add, fg=OK)
+        button(actions, "Cancel", self.destroy).pack(side="left", padx=4)
+        self.add = button(actions, "Add", self._add, fg=OK)
         self.add.pack(side="left")
 
         self.bind("<Return>", lambda _e: self._add())
@@ -455,7 +455,7 @@ class ManualDialog(tk.Toplevel):
         serial = self._serial()
         if not serial:
             return
-        self.status.configure(text="probando…", fg=MUTED)
+        self.status.configure(text="testing…", fg=MUTED)
 
         def work() -> None:
             result = devices.grab_frame(serial)
@@ -468,10 +468,10 @@ class ManualDialog(tk.Toplevel):
         serial = self._serial()
         name = self.name_var.get().strip()
         if not serial:
-            self.status.configure(text="escribe el serial ADB", fg=ERROR)
+            self.status.configure(text="type the ADB serial", fg=ERROR)
             return
         if any(d.serial == serial for d in self.settings.devices):
-            self.status.configure(text="ese serial ya está en la lista", fg=ALERT)
+            self.status.configure(text="that serial is already in the list", fg=ALERT)
             return
         self.settings.devices.append(Device(name=name or serial, serial=serial))
         self.on_saved()
@@ -491,7 +491,7 @@ class CalibrationDialog(tk.Toplevel):
         self._drag_start: tuple[float, float] | None = None
         self._drag_id: int | None = None
 
-        self.title(f"Calibrar · {device.name}")
+        self.title(f"Calibrate · {device.name}")
         self.configure(bg=BG)
         self.resizable(False, False)
         self.transient(parent.winfo_toplevel())
@@ -517,7 +517,7 @@ class CalibrationDialog(tk.Toplevel):
 
         self.info = tk.Label(
             body,
-            text="abre la lista de jugadores en el emulador y espera la captura…",
+            text="open the player list in the emulator and wait for the capture…",
             fg=MUTED,
             bg=BG,
             font=(FONT, 9),
@@ -529,10 +529,10 @@ class CalibrationDialog(tk.Toplevel):
 
         tools = tk.Frame(body, bg=BG)
         tools.pack(fill="x", pady=(4, 0))
-        self.refresh_button = button(tools, "Actualizar captura", self._capture, fg=ACCENT)
+        self.refresh_button = button(tools, "Refresh capture", self._capture, fg=ACCENT)
         self.refresh_button.pack(side="left")
 
-        tk.Label(tools, text="copiar zona de", fg=MUTED, bg=BG, font=(FONT, 8)).pack(side="left", padx=(14, 4))
+        tk.Label(tools, text="copy zone from", fg=MUTED, bg=BG, font=(FONT, 8)).pack(side="left", padx=(14, 4))
         self.copy_var = tk.StringVar(value="")
         self.copy_box = ttk.Combobox(tools, textvariable=self.copy_var, state="readonly", width=18)
         self.copy_box.pack(side="left")
@@ -541,8 +541,8 @@ class CalibrationDialog(tk.Toplevel):
 
         actions = tk.Frame(body, bg=BG)
         actions.pack(fill="x", pady=(10, 0))
-        button(actions, "Cancelar", self.destroy).pack(side="right")
-        self.save_button = button(actions, "Usar esta zona", self._save, fg=OK)
+        button(actions, "Cancel", self.destroy).pack(side="right")
+        self.save_button = button(actions, "Use this zone", self._save, fg=OK)
         self.save_button.configure(state="disabled")
         self.save_button.pack(side="right", padx=6)
 
@@ -553,8 +553,8 @@ class CalibrationDialog(tk.Toplevel):
             self.copy_box.configure(state="disabled")
 
     def _capture(self) -> None:
-        self.refresh_button.configure(state="disabled", text="Capturando…")
-        self.info.configure(text="capturando pantalla del emulador…", fg=MUTED)
+        self.refresh_button.configure(state="disabled", text="Capturing…")
+        self.info.configure(text="capturing emulator screen…", fg=MUTED)
 
         def work() -> None:
             result = devices.grab_frame(self.device.serial)
@@ -563,10 +563,10 @@ class CalibrationDialog(tk.Toplevel):
         threading.Thread(target=work, name=f"calib-{self.device.serial}", daemon=True).start()
 
     def _show(self, result: devices.GrabResult) -> None:
-        self.refresh_button.configure(state="normal", text="Actualizar captura")
+        self.refresh_button.configure(state="normal", text="Refresh capture")
         if not result.ok:
             self.info.configure(
-                text=f"no se pudo capturar: {result.error}\nComprueba que el emulador está encendido.", fg=ERROR
+                text=f"could not capture: {result.error}\nCheck that the emulator is running.", fg=ERROR
             )
             return
 
@@ -579,20 +579,20 @@ class CalibrationDialog(tk.Toplevel):
         self.canvas.delete("all")
         self.canvas.create_image(0, 0, image=self.photo, anchor="nw")
         self.info.configure(
-            text=f"{width}x{height} · dibuja un recuadro que cubra la lista de nombres (incluidos los huecos)",
+            text=f"{width}x{height} · draw a box covering the name list (including empty slots)",
             fg=MUTED,
         )
         self.calibration = None
         self.save_button.configure(state="disabled")
 
-    # -------------------------------------------------------------- dibujo
+    # --------------------------------------------------------------- drawing
 
     def _to_frame(self, x: float, y: float) -> tuple[int, int]:
         return int(round(x / self.scale)), int(round(y / self.scale))
 
     def _press(self, event) -> None:
         if self.frame is None:
-            self.info.configure(text="espera a que termine la captura para poder dibujar…", fg=ALERT)
+            self.info.configure(text="wait for the capture to finish before drawing…", fg=ALERT)
             return
         self._drag_start = (event.x, event.y)
         if self._drag_id is not None:
@@ -616,7 +616,7 @@ class CalibrationDialog(tk.Toplevel):
         left, right = sorted((x0, event.x))
         top, bottom = sorted((y0, event.y))
         if right - left < 8 or bottom - top < 6:
-            self.info.configure(text="el recuadro es muy pequeño; arrastra sobre la lista de nombres", fg=ALERT)
+            self.info.configure(text="the box is too small; drag over the name list", fg=ALERT)
             return
 
         fx1, fy1 = self._to_frame(left, top)
@@ -624,7 +624,7 @@ class CalibrationDialog(tk.Toplevel):
         calibration = probe.calibrate(self.frame, (fx1, fy1, fx2, fy2))
         if calibration is None:
             self.info.configure(
-                text="no se detectó texto en ese recuadro. Prueba a rodear solo los nombres.", fg=ALERT
+                text="no text detected in that box. Try surrounding just the names.", fg=ALERT
             )
             self.save_button.configure(state="disabled")
             return
@@ -635,11 +635,11 @@ class CalibrationDialog(tk.Toplevel):
         extra = ""
         colour = OK
         if watch.rows > 10 or watch.pitch < 30:
-            extra = "  ·  revisa el recuadro: parece incluir otras zonas"
+            extra = "  ·  check the box: it seems to include other areas"
             colour = ALERT
         self.info.configure(
             text=(
-                f"✓ {watch.rows} filas · paso {watch.pitch:g} px · "
+                f"✓ {watch.rows} rows · pitch {watch.pitch:g} px · "
                 f"x {watch.x[0]}..{watch.x[1]} · y {watch.y}{extra}"
             ),
             fg=colour,
@@ -672,7 +672,7 @@ class CalibrationDialog(tk.Toplevel):
             tags="grid",
         )
 
-    # -------------------------------------------------------------- guardar
+    # ------------------------------------------------------------------ save
 
     def _copy_zone(self, _event=None) -> None:
         name = self.copy_var.get()
@@ -686,13 +686,13 @@ class CalibrationDialog(tk.Toplevel):
             fits = watch.x[1] <= width and watch.y + watch.pitch * watch.rows <= height
             if not fits:
                 self.info.configure(
-                    text=f"aviso: la zona de «{name}» se sale de esta pantalla; revísala", fg=ALERT
+                    text=f"warning: the zone for “{name}” is outside this screen; check it", fg=ALERT
                 )
                 return
 
         self.calibration = probe.Calibration(watch=watch, bands=[])
         self.save_button.configure(state="normal")
-        self.info.configure(text=f"zona copiada de «{name}» ({watch.rows} filas). Pulsa «Usar esta zona».", fg=OK)
+        self.info.configure(text=f"zone copied from “{name}” ({watch.rows} rows). Press “Use this zone”.", fg=OK)
 
     def _apply(self, watch: Watch) -> None:
         for index, existing in enumerate(self.device.watches):

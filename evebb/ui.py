@@ -1,4 +1,4 @@
-"""Pantalla en vivo: estado de cada dispositivo con preview y animacion."""
+"""Live screen: status of each device with preview and animation."""
 
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ class DeviceCard(tk.Frame):
         )
         self.meta = tk.Label(header, text=state.serial, fg=MUTED, bg=PANEL, font=("Consolas", 8))
         self.meta.pack(side="left")
-        self.status = tk.Label(header, text="iniciando", fg=MUTED, bg=PANEL, font=("Consolas", 9))
+        self.status = tk.Label(header, text="starting", fg=MUTED, bg=PANEL, font=("Consolas", 9))
         self.status.pack(side="right")
 
         body = tk.Frame(self, bg=PANEL)
@@ -74,19 +74,19 @@ class DeviceCard(tk.Frame):
         colour = STATUS_COLOR.get(state.status, MUTED)
         self._phase = phase
 
-        # el borde late: mas brillante cuando hay alerta reciente
+        # the border pulses: brighter when there is a recent alert
         glow = int(60 + 195 * (0.5 + 0.5 * math.sin(phase * math.tau)))
-        border = colour if state.status == "alerta" else f"#{glow // 4:02x}{glow // 3:02x}{glow // 2:02x}"
+        border = colour if state.status == "alert" else f"#{glow // 4:02x}{glow // 3:02x}{glow // 2:02x}"
         self.configure(highlightbackground=border)
 
         self.dot.configure(fg=colour)
         self.status.configure(text=state.status, fg=colour)
         self.stats.configure(
             text=(
-                f"capturas   {state.captures}\n"
+                f"captures   {state.captures}\n"
                 f"fps        {state.fps:.2f}\n"
-                f"errores    {state.errors}\n"
-                f"alertas    {state.last_alert and 'reciente' or '—'}"
+                f"errors     {state.errors}\n"
+                f"alerts     {state.last_alert and 'recent' or '—'}"
             )
         )
         self.rows_label.configure(text="\n".join(state.rows[:9]) or "—")
@@ -118,7 +118,7 @@ class DeviceCard(tk.Frame):
 
 
 class LiveScreen(tk.Frame):
-    """Dashboard de camaras activas. `on_stop` detiene el motor y vuelve al inicio."""
+    """Active camera dashboard. `on_stop` stops the engine and returns to setup."""
 
     def __init__(
         self,
@@ -156,7 +156,7 @@ class LiveScreen(tk.Frame):
         bar.pack(fill="x", padx=12, pady=(10, 4))
 
         tk.Label(bar, text="EveBigBrother", fg=ACCENT, bg=BG, font=("Consolas", 13, "bold")).pack(side="left")
-        tk.Label(bar, text="solo lectura · deteccion + alertas", fg=MUTED, bg=BG, font=("Segoe UI", 8)).pack(
+        tk.Label(bar, text="read-only · detection + alerts", fg=MUTED, bg=BG, font=("Segoe UI", 8)).pack(
             side="left", padx=10
         )
 
@@ -166,7 +166,7 @@ class LiveScreen(tk.Frame):
         )
 
         self.stop_button = tk.Button(
-            bar, text="Detener camaras", command=self.stop_all, bg=PANEL, fg=ERROR, relief="flat", padx=10
+            bar, text="Stop cameras", command=self.stop_all, bg=PANEL, fg=ERROR, relief="flat", padx=10
         )
         self.stop_button.pack(side="right", padx=6)
 
@@ -200,7 +200,7 @@ class LiveScreen(tk.Frame):
         if not self.cards:
             tk.Label(
                 self.inner,
-                text="No hay dispositivos activos.",
+                text="No active devices.",
                 fg=MUTED,
                 bg=BG,
                 font=("Segoe UI", 10),
@@ -216,7 +216,7 @@ class LiveScreen(tk.Frame):
         self.log_widget.pack(fill="x")
         self.log_widget.configure(state="disabled")
 
-    # ------------------------------------------------------------- acciones
+    # --------------------------------------------------------------- actions
 
     def _toggle_overlay(self) -> None:
         if not self.overlay_var.get():
@@ -227,12 +227,12 @@ class LiveScreen(tk.Frame):
 
         for device in self.settings.devices:
             if not device.enabled or not device.window_title:
-                log.warning("overlay: '%s' no tiene window_title configurado", device.name)
+                log.warning("overlay: '%s' has no window_title configured", device.name)
                 continue
             self._overlays.append(Overlay(self, device, device.watches, self.settings.framebuffer))
 
     def stop_all(self) -> None:
-        log.info("deteniendo camaras...")
+        log.info("stopping cameras...")
         self._alive = False
         self.stop.set()
         for overlay in self._overlays:
@@ -244,7 +244,7 @@ class LiveScreen(tk.Frame):
         self._tick()
         self._drain_log()
 
-    def destroy(self) -> None:  # noqa: A003 - mismo nombre que tkinter
+    def destroy(self) -> None:  # noqa: A003 - same name as tkinter
         self._alive = False
         try:
             self.canvas.unbind_all("<MouseWheel>")
@@ -252,7 +252,7 @@ class LiveScreen(tk.Frame):
             pass
         super().destroy()
 
-    # ----------------------------------------------------------- bucle UI
+    # ------------------------------------------------------------- UI loop
 
     def _tick(self) -> None:
         if not self._alive or self.stop.is_set():
@@ -273,7 +273,7 @@ class LiveScreen(tk.Frame):
                     try:
                         overlay.update(math.sin(self.phase * math.tau))
                     except Exception as exc:  # noqa: BLE001
-                        log.debug("overlay fallo: %s", exc)
+                        log.debug("overlay failure: %s", exc)
 
         self.after(100, self._tick)
 
@@ -291,7 +291,7 @@ class LiveScreen(tk.Frame):
         if lines:
             self.log_widget.configure(state="normal")
             self.log_widget.insert("end", "\n".join(lines) + "\n")
-            # recorta para no crecer sin limite
+            # trim so it does not grow without bound
             if int(self.log_widget.index("end-1c").split(".")[0]) > 400:
                 self.log_widget.delete("1.0", "100.0")
             self.log_widget.see("end")

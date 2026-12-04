@@ -1,4 +1,4 @@
-"""Procesado de imagen: mascara de texto, firmas por fila y recortes."""
+"""Image processing: text mask, per-row signatures and crops."""
 
 from __future__ import annotations
 
@@ -7,8 +7,8 @@ import hashlib
 import cv2
 import numpy as np
 
-# Configuracion del aislado de texto. Los iconos son coloreados; el texto del
-# juego es practicamente neutro y claro.
+# Text isolation settings. Icons are colored; in-game text is
+# mostly neutral and bright.
 SATURATION_MAX = 70
 VALUE_MIN = 130
 SIGNATURE_SIZE = (48, 8)
@@ -16,7 +16,7 @@ CHANGE_THRESHOLD = 8.0
 
 
 def text_mask(frame_bgr: np.ndarray) -> np.ndarray:
-    """Devuelve una mascara binaria con el texto, descartando iconos y color."""
+    """Return a binary mask of the text, discarding icons and color."""
     hsv = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2HSV)
     mask = ((hsv[:, :, 1] < SATURATION_MAX) & (hsv[:, :, 2] > VALUE_MIN)).astype(np.uint8) * 255
     return mask
@@ -31,7 +31,7 @@ def row_slice(mask: np.ndarray, box: tuple[int, int, int, int]) -> np.ndarray:
 
 
 def signature(row_mask: np.ndarray) -> np.ndarray:
-    """Huella compacta y tolerante al ruido de fondo."""
+    """Compact fingerprint, tolerant to background noise."""
     if row_mask.size == 0:
         return np.zeros(SIGNATURE_SIZE[::-1], np.float32)
     return cv2.resize(row_mask, SIGNATURE_SIZE, interpolation=cv2.INTER_AREA).astype(np.float32)

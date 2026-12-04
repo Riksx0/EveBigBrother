@@ -1,4 +1,4 @@
-"""Configuracion de EveBigBrother (TOML)."""
+"""EveBigBrother configuration (TOML)."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ DEFAULT_CONFIG = config_path()
 
 @dataclass(slots=True)
 class Watch:
-    """Una zona vigilada: una rejilla de filas con texto."""
+    """A watched zone: a grid of text rows."""
 
     name: str
     x: tuple[int, int]
@@ -28,7 +28,7 @@ class Watch:
 
     def __post_init__(self) -> None:
         if self.row_height <= 0:
-            # cubre nombre + segunda linea sin invadir la fila siguiente
+            # covers name + second line without spilling into the next row
             self.row_height = max(12, int(round(self.pitch)) - 14)
 
     def row_box(self, index: int) -> tuple[int, int, int, int]:
@@ -61,9 +61,9 @@ class Settings:
 
 
 def load_tokens(path: Path) -> list[str]:
-    """Lista de tokens a ignorar (tickers de corp, pilotos conocidos...).
+    """List of tokens to ignore (corp tickers, known pilots...).
 
-    Acepta un token por linea o el formato antiguo con comas y comillas.
+    Accepts one token per line or the old comma/quoted format.
     """
     if not path.exists():
         return []
@@ -75,7 +75,7 @@ def load_tokens(path: Path) -> list[str]:
 def load(path: Path | None = None) -> Settings:
     path = path or DEFAULT_CONFIG
     if not path.exists():
-        raise FileNotFoundError(f"no se encuentra la configuracion: {path}")
+        raise FileNotFoundError(f"configuration not found: {path}")
 
     raw = tomllib.loads(path.read_text(encoding="utf-8"))
     app = raw.get("app", {})
@@ -103,7 +103,8 @@ def load(path: Path | None = None) -> Settings:
         for w in entry.get("watch", []):
             watches.append(
                 Watch(
-                    name=str(w["name"]),
+                    # migrate the old Spanish name of the default watch
+                    name="ships" if str(w["name"]) == "naves" else str(w["name"]),
                     x=(int(w["x"][0]), int(w["x"][1])),
                     y=int(w["y"]),
                     pitch=float(w["pitch"]),
@@ -126,12 +127,12 @@ def load(path: Path | None = None) -> Settings:
 
 
 def _quote(value: str) -> str:
-    # las cadenas basicas de TOML y JSON comparten escapes
+    # basic TOML and JSON strings share the same escapes
     return json.dumps(value, ensure_ascii=False)
 
 
 def dumps(settings: Settings) -> str:
-    """Serializa `Settings` al mismo formato que `config/settings.toml`."""
+    """Serialize `Settings` in the same format as `config/settings.toml`."""
     lines = [
         "[app]",
         f"poll_interval = {settings.poll_interval}",
@@ -177,7 +178,7 @@ def dumps(settings: Settings) -> str:
 
 
 def save(settings: Settings, path: Path | None = None) -> Path:
-    """Escribe la configuracion de forma atomica (temporal + reemplazo)."""
+    """Write the configuration atomically (temp file + replace)."""
     path = path or DEFAULT_CONFIG
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_suffix(path.suffix + ".tmp")

@@ -1,4 +1,4 @@
-"""Dialogo de actualizacion: descargar, aplicar y reiniciar."""
+"""Update dialog: download, apply and restart."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ class UpdateDialog(tk.Toplevel):
         self._closed = False
         self._last_progress = 0.0
 
-        self.title("EveBigBrother · actualización disponible")
+        self.title("EveBigBrother · update available")
         self.configure(bg=BG)
         self.resizable(False, False)
         self.transient(app.root)
@@ -34,16 +34,16 @@ class UpdateDialog(tk.Toplevel):
         body = tk.Frame(self, bg=BG)
         body.pack(padx=16, pady=14, fill="both", expand=True)
 
-        tk.Label(body, text="Actualización disponible", fg=ACCENT, bg=BG, font=(FONT, 14, "bold")).pack(anchor="w")
+        tk.Label(body, text="Update available", fg=ACCENT, bg=BG, font=(FONT, 14, "bold")).pack(anchor="w")
         tk.Label(
             body,
-            text=f"Nueva versión: {info.version}    ·    tienes la {APP_VERSION}",
+            text=f"New version: {info.version}    ·    you have {APP_VERSION}",
             fg=TEXT,
             bg=BG,
             font=(FONT, 9),
         ).pack(anchor="w", pady=(4, 8))
 
-        notes = (info.notes or "Sin notas de esta versión.").strip()
+        notes = (info.notes or "No release notes for this version.").strip()
         if len(notes) > 2500:
             notes = notes[:2500] + "\n…"
 
@@ -72,14 +72,14 @@ class UpdateDialog(tk.Toplevel):
         self.progress = ttk.Progressbar(body, mode="determinate", maximum=100)
         self.progress.pack(fill="x", pady=(12, 4))
 
-        self.status = tk.Label(body, text="Pulsa «Actualizar» para instalar la nueva versión.", fg=MUTED, bg=BG, font=(FONT, 8))
+        self.status = tk.Label(body, text="Press “Update” to install the new version.", fg=MUTED, bg=BG, font=(FONT, 8))
         self.status.pack(anchor="w")
 
         actions = tk.Frame(body, bg=BG)
         actions.pack(fill="x", pady=(10, 0))
-        self.later = button(actions, "Ahora no", self._close_now)
+        self.later = button(actions, "Not now", self._close_now)
         self.later.pack(side="right")
-        self.update_button = button(actions, "Actualizar", self._start, fg="#0d1117", bg=OK, padx=18)
+        self.update_button = button(actions, "Update", self._start, fg="#0d1117", bg=OK, padx=18)
         self.update_button.configure(font=(FONT, 10, "bold"))
         self.update_button.pack(side="right", padx=(0, 8))
         self.update_button.focus_set()
@@ -121,13 +121,13 @@ class UpdateDialog(tk.Toplevel):
             pass
         self.destroy()
 
-    # -------------------------------------------------------------- actualizar
+    # ------------------------------------------------------------------ update
 
     def _start(self) -> None:
         if self._busy:
             return
         self._set_busy(True)
-        self._status("descargando actualización…")
+        self._status("downloading update…")
         self.progress.configure(mode="determinate", maximum=100, value=0)
         threading.Thread(target=self._work, name="update-download", daemon=True).start()
 
@@ -136,11 +136,11 @@ class UpdateDialog(tk.Toplevel):
             workdir = updater.new_workdir()
             zip_path = workdir / "update.zip"
             updater.download(self.info, zip_path, self._on_progress)
-            self._call(lambda: self._status("descomprimiendo…"))
+            self._call(lambda: self._status("extracting…"))
             staging = updater.extract(zip_path, workdir)
             zip_path.unlink(missing_ok=True)
-        except Exception as exc:  # noqa: BLE001 - se informa al usuario
-            log.exception("fallo al preparar la actualizacion")
+        except Exception as exc:  # noqa: BLE001 - the user is informed
+            log.exception("failed to prepare the update")
             detail = str(exc)
             self._call(lambda: self._fail(detail))
             return
@@ -149,7 +149,7 @@ class UpdateDialog(tk.Toplevel):
     def _on_progress(self, done: int, total: int) -> None:
         now = time.monotonic()
         if total > 0 and done < total and now - self._last_progress < 0.15:
-            return  # no saturar el hilo de la interfaz con cientos de eventos
+            return  # do not flood the UI thread with hundreds of events
         self._last_progress = now
 
         def paint() -> None:
@@ -157,9 +157,9 @@ class UpdateDialog(tk.Toplevel):
                 return
             if total > 0:
                 self.progress.configure(value=min(100, done * 100 / total))
-                self._status(f"descargando… {done / 1e6:.1f} / {total / 1e6:.1f} MB")
+                self._status(f"downloading… {done / 1e6:.1f} / {total / 1e6:.1f} MB")
             else:
-                self._status(f"descargando… {done / 1e6:.1f} MB")
+                self._status(f"downloading… {done / 1e6:.1f} MB")
 
         self._call(paint)
 
@@ -167,10 +167,10 @@ class UpdateDialog(tk.Toplevel):
         if self._closed:
             return
         self.progress.configure(value=100)
-        self._status("aplicando actualización y reiniciando…", OK)
+        self._status("applying update and restarting…", OK)
         self.update_idletasks()
 
-        # liberar el adb empaquetado para que robocopy pueda reemplazar sus DLL/exe
+        # release the bundled adb so robocopy can replace its DLL/exe
         try:
             devices.kill_server()
         except Exception:  # noqa: BLE001
@@ -179,7 +179,7 @@ class UpdateDialog(tk.Toplevel):
         try:
             updater.apply_update(staging, updater.install_dir(), os.getpid())
         except Exception as exc:  # noqa: BLE001
-            log.exception("no se pudo lanzar el actualizador")
+            log.exception("could not launch the updater")
             self._fail(str(exc))
             return
 
@@ -192,14 +192,13 @@ class UpdateDialog(tk.Toplevel):
         self._set_busy(False)
         self.progress.configure(mode="indeterminate")
         self.progress.stop()
-        self._status("no se pudo actualizar. Puedes intentarlo de nuevo.", ERROR)
+        self._status("could not update. You can try again.", ERROR)
         messagebox.showerror(
-            "Actualización",
-            "No se pudo descargar o aplicar la actualización.\n\n"
+            "Update",
+            "Could not download or apply the update.\n\n"
             f"{detail}\n\n"
-            "Comprueba tu conexión y vuelve a intentarlo. Si el programa está en una "
-            "carpeta protegida (por ejemplo Archivos de programa), muévelo a una carpeta "
-            "donde puedas escribir.",
+            "Check your connection and try again. If the program is in a protected "
+            "folder (for example Program Files), move it to a folder where you can write.",
             parent=self,
         )
 

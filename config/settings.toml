@@ -1,43 +1,43 @@
 [app]
-# Intervalo de sondeo cuando la pantalla esta cambiando.
+# Poll interval while the screen is changing.
 poll_interval = 0.8
-# Intervalo cuando lleva un rato sin cambios (ahorra CPU).
+# Interval after a while without changes (saves CPU).
 poll_idle = 2.0
-# Segundos sin cambios antes de pasar a poll_idle.
+# Seconds without changes before switching to poll_idle.
 idle_after = 15.0
-# Refresco del dashboard, en frames por segundo repartidos entre dispositivos.
+# Dashboard refresh, in frames per second shared across devices.
 ui_fps = 3
-# Overlay opcional con el marco que brilla sobre el emulador.
+# Optional overlay with the glowing frame over the emulator.
 overlay = false
 log_level = "INFO"
 
 [discord]
-# Separacion minima entre dos mensajes cualesquiera.
+# Minimum spacing between any two messages.
 min_interval = 2.0
-# Tiempo de espera por dispositivo+zona antes de volver a avisar.
+# Wait time per device+zone before alerting again.
 cooldown = 45.0
 
 [filter]
-# Tokens (tickers de corp, pilotos) que NO generan alerta. Un token por linea.
+# Tokens (corp tickers, pilots) that do NOT trigger an alert. One token per line.
 ignore_file = "corporation_names.txt"
 
 [[device]]
 name = "Jita"
 serial = "127.0.0.1:5585"
-# Titulo (o parte) de la ventana del emulador, solo para el overlay.
+# Title (or part) of the emulator window, only for the overlay.
 window_title = ""
 
-# Panel "naves": icono + nombre de piloto + tipo de nave.
-# Coordenadas medidas sobre un framebuffer 960x540.
+# "ships" panel: icon + pilot name + ship type.
+# Coordinates measured on a 960x540 framebuffer.
 [[device.watch]]
-name = "naves"
+name = "ships"
 x = [794, 916]
 y = 53
 pitch = 52.0
-# filas visibles dentro del panel; sube este valor si lo agrandas en el juego
+# visible rows inside the panel; increase this if you enlarge it in-game
 rows = 6
 
-# Para vigilar tambien el panel "Local" (jugadores en sistema), descomenta:
+# To also watch the "Local" panel (players in system), uncomment:
 # [[device.watch]]
 # name = "local"
 # x = [20, 180]

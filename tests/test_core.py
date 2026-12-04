@@ -1,4 +1,4 @@
-"""Tests de la logica que no depende del emulador."""
+"""Tests for logic that does not depend on the emulator."""
 
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ def test_signature_estable_ante_ruido_ligero() -> None:
     base = np.zeros((38, 122), np.uint8)
     base[10:20, 5:60] = 255
     noisy = base.copy()
-    noisy[0:2, 0:3] = 255  # estrella en la esquina
+    noisy[0:2, 0:3] = 255  # star in the corner
 
     assert not is_changed(signature(noisy), signature(base))
 
@@ -57,7 +57,7 @@ def test_load_tokens_formatos(tmp_path) -> None:
 
 
 def _panel(rows: int = 6, pitch: int = 52, top: int = 54) -> np.ndarray:
-    """Frame sintetico: filas de texto blanco sobre fondo oscuro."""
+    """Synthetic frame: rows of white text on a dark background."""
     frame = np.zeros((540, 960, 3), np.uint8)
     frame[:] = (20, 20, 24)
     for index in range(rows):
@@ -76,7 +76,7 @@ def test_calibrate_deduce_la_rejilla() -> None:
     assert watch.rows == 6
     assert abs(watch.pitch - 52) <= 1.0
     assert abs(watch.y - 54) <= 2
-    # se queda con la columna de los nombres, no con el recuadro entero
+    # keeps the column with the names, not the whole box
     assert 790 <= watch.x[0] <= 802
     assert 898 <= watch.x[1] <= 910
 
@@ -88,7 +88,7 @@ def test_calibrate_descarta_recuadro_sin_texto() -> None:
 
 def test_calibrate_ignora_la_cabecera_del_panel() -> None:
     frame = _panel(rows=6)
-    # "naves" encima de la lista: no debe contarse como una fila mas
+    # "ships" header above the list: it must not count as one more row
     frame[28:40, 800:840] = 255
     calibration = probe.calibrate(frame, (700, 18, 940, 380))
 
@@ -106,8 +106,8 @@ def test_infer_grid_rellena_una_fila_ausente() -> None:
 
 
 def test_calibrate_vigila_huecos_vacios_bajo_la_lista() -> None:
-    frame = _panel(rows=4)  # solo 4 naves visibles...
-    calibration = probe.calibrate(frame, (700, 30, 940, 380))  # ...pero 6 huecos
+    frame = _panel(rows=4)  # only 4 ships visible...
+    calibration = probe.calibrate(frame, (700, 30, 940, 380))  # ...but 6 slots
 
     assert calibration is not None
     assert calibration.watch.rows == 6

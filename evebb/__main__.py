@@ -1,4 +1,4 @@
-"""Punto de entrada: `python -m evebb`."""
+"""Entry point: `python -m evebb`."""
 
 from __future__ import annotations
 
@@ -55,15 +55,15 @@ def _set_dpi_awareness() -> None:
 
 def _run_headless(settings: config.Settings, workers: int) -> int:
     log = logging.getLogger("evebb")
-    log.info("dispositivos: %s", ", ".join(d.name for d in settings.devices))
+    log.info("devices: %s", ", ".join(d.name for d in settings.devices))
     log.info("ocr: %d worker(s) | framebuffer %dx%d", workers, *settings.framebuffer)
 
     ignore = config.load_tokens(paths.ignore_list_path(settings.ignore_file))
-    log.info("filtro: %d token(s) ignorados", len(ignore))
+    log.info("filter: %d ignored token(s)", len(ignore))
 
     webhook = envfile.webhook()
     if not webhook:
-        log.error("DISCORD_WEBHOOK no configurada: las alertas se perderan")
+        log.error("DISCORD_WEBHOOK not set: alerts will be lost")
 
     stop = threading.Event()
     alerts: queue.Queue[Alert] = queue.Queue()
@@ -84,7 +84,7 @@ def _run_headless(settings: config.Settings, workers: int) -> int:
         while not stop.is_set():
             time.sleep(0.5)
     except KeyboardInterrupt:
-        log.info("interrumpido")
+        log.info("interrupted")
     finally:
         stop.set()
         engine.join(3.0)
@@ -93,7 +93,7 @@ def _run_headless(settings: config.Settings, workers: int) -> int:
         total = hits + misses
         ratio = (hits / total * 100) if total else 0.0
         log.info(
-            "resumen: %d alertas enviadas | ocr %d llamadas, %.1f%% cache",
+            "summary: %d alerts sent | ocr %d calls, %.1f%% cache",
             notifier.sent,
             total,
             ratio,
@@ -102,12 +102,12 @@ def _run_headless(settings: config.Settings, workers: int) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="evebb", description="EveBigBrother: deteccion pasiva + alertas")
+    parser = argparse.ArgumentParser(prog="evebb", description="EveBigBrother: passive detection + alerts")
     parser.add_argument("--config", type=Path, default=config.DEFAULT_CONFIG)
-    parser.add_argument("--headless", action="store_true", help="sin interfaz, solo log y alertas")
-    parser.add_argument("--overlay", action="store_true", help="activa el marco flotante sobre el emulador")
+    parser.add_argument("--headless", action="store_true", help="headless: log and alerts only")
+    parser.add_argument("--overlay", action="store_true", help="enable the floating frame over the emulator")
     parser.add_argument("--log-level", help="DEBUG, INFO, WARNING, ERROR")
-    parser.add_argument("--ocr-workers", type=int, default=0, help="instancias de Tesseract (default: auto)")
+    parser.add_argument("--ocr-workers", type=int, default=0, help="Tesseract instances (default: auto)")
     args = parser.parse_args(argv)
 
     load_dotenv(paths.env_path())
@@ -120,14 +120,14 @@ def main(argv: list[str] | None = None) -> int:
     _setup_logging(level, log_queue)
     log = logging.getLogger("evebb")
 
-    # Menos voracidad de CPU: una hebra por libreria.
+    # Lower CPU appetite: one thread per library.
     cv2.setNumThreads(1)
     os.environ.setdefault("OMP_THREAD_LIMIT", "1")
     _set_dpi_awareness()
 
     tessdata = paths.tessdata_dir()
     if not (tessdata / "eng.traineddata").exists():
-        message = f"falta {tessdata / 'eng.traineddata'} (descarga eng.traineddata de tessdata_fast)"
+        message = f"missing {tessdata / 'eng.traineddata'} (download eng.traineddata from tessdata_fast)"
         log.error(message)
         if not args.headless:
             _gui_fatal(message)
@@ -137,22 +137,22 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.headless:
         if not settings.devices:
-            log.error("no hay dispositivos en %s", args.config)
+            log.error("no devices in %s", args.config)
             return 2
         return _run_headless(settings, workers)
 
     from .app import App
 
-    log.info("interfaz lista | %d dispositivo(s) en la configuracion", len(settings.devices))
+    log.info("UI ready | %d device(s) in the configuration", len(settings.devices))
     try:
         App(settings, log_queue, config_path=args.config).run()
     except KeyboardInterrupt:
-        log.info("interrumpido")
+        log.info("interrupted")
     return 0
 
 
 def _gui_fatal(message: str) -> None:
-    """Aviso visible cuando el .exe no tiene consola."""
+    """Visible warning when the .exe has no console."""
     try:
         import tkinter as tk
         from tkinter import messagebox

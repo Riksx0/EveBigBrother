@@ -1,4 +1,4 @@
-"""Utilidad de desarrollo: captura la ventana de EveBigBrother aunque este tapada."""
+"""Development utility: capture the EveBigBrother window even when it is covered."""
 
 from __future__ import annotations
 
@@ -100,7 +100,7 @@ def main() -> int:
     out = Path(sys.argv[2] if len(sys.argv) > 2 else "samples/probe/app.png")
     hwnd = find_window(title)
     if not hwnd:
-        print(f"ventana '{title}' no encontrada")
+        print(f"window '{title}' not found")
         return 1
     raise_window(hwnd)
     try:
@@ -109,7 +109,7 @@ def main() -> int:
         rect = wintypes.RECT()
         user32.GetWindowRect(hwnd, ctypes.byref(rect))
         ImageGrab.grab(bbox=(rect.left, rect.top, rect.right, rect.bottom)).save(out)
-    print(f"capturada: {out}")
+    print(f"captured: {out}")
     return 0
 
 

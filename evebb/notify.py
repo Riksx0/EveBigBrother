@@ -1,4 +1,4 @@
-"""Envio de alertas a Discord con cooldown y limite de tasa."""
+"""Discord alert delivery with cooldown and rate limiting."""
 
 from __future__ import annotations
 
@@ -55,7 +55,7 @@ class Notifier(threading.Thread):
         now = time.monotonic()
 
         if now - self._last_key.get(key, 0.0) < self.cooldown:
-            log.debug("cooldown activo para %s/%s, alerta descartada", alert.device, alert.watch)
+            log.debug("cooldown active for %s/%s, alert dropped", alert.device, alert.watch)
             return
 
         wait = self.min_interval - (now - self._last_global)
@@ -69,14 +69,14 @@ class Notifier(threading.Thread):
 
     def _post(self, alert: Alert) -> bool:
         if not self.webhook:
-            log.error("sin webhook configurado; alerta perdida: %s", alert.added)
+            log.error("no webhook configured; alert lost: %s", alert.added)
             return False
 
         lines = [f"**{alert.device}** · {alert.watch}"]
         if alert.added:
-            lines.append("nuevo: " + ", ".join(alert.added[:8]))
+            lines.append("new: " + ", ".join(alert.added[:8]))
         if alert.removed:
-            lines.append("fuera: " + ", ".join(alert.removed[:8]))
+            lines.append("left: " + ", ".join(alert.removed[:8]))
 
         files = None
         if alert.image:
@@ -91,16 +91,16 @@ class Notifier(threading.Thread):
                     timeout=10,
                 )
             except requests.RequestException as exc:
-                log.error("fallo de red al enviar a Discord: %s", exc)
+                log.error("network error sending to Discord: %s", exc)
                 return False
 
             if response.status_code in (200, 204):
-                log.info("alerta enviada: %s/%s", alert.device, alert.watch)
+                log.info("alert sent: %s/%s", alert.device, alert.watch)
                 return True
 
             if response.status_code == 429 and attempt == 0:
                 retry = float(response.json().get("retry_after", 1.0))
-                log.warning("rate limit de Discord, reintentando en %.1fs", retry)
+                log.warning("Discord rate limit, retrying in %.1fs", retry)
                 self.stop.wait(min(retry, 5.0))
                 if files:
                     files = {"file": ("panel.png", BytesIO(alert.image or b""))}

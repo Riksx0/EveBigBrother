@@ -1,4 +1,4 @@
-"""Paleta y utilidades visuales compartidas por las pantallas."""
+"""Shared palette and visual helpers for the screens."""
 
 from __future__ import annotations
 
@@ -15,10 +15,10 @@ ACCENT = "#58a6ff"
 
 STATUS_COLOR = {
     "ok": OK,
-    "alerta": ALERT,
-    "sin conexion": ERROR,
-    "iniciando": MUTED,
-    "sin calibrar": MUTED,
+    "alert": ALERT,
+    "offline": ERROR,
+    "starting": MUTED,
+    "uncalibrated": MUTED,
 }
 
 FONT = "Segoe UI"
