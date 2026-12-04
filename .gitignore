@@ -13,7 +13,6 @@ tesseract-ocr-*.exe
 # --- Build de PyInstaller ---
 build/
 dist/
-*.spec
 *.pkg
 *.toc
 *.pyz

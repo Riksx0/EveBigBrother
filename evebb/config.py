@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .paths import config_path
+
 BASE_DIR = Path(__file__).resolve().parent.parent
-DEFAULT_CONFIG = BASE_DIR / "config" / "settings.toml"
+DEFAULT_CONFIG = config_path()
 
 
 @dataclass(slots=True)
@@ -120,3 +123,64 @@ def load(path: Path | None = None) -> Settings:
         )
 
     return settings
+
+
+def _quote(value: str) -> str:
+    # las cadenas basicas de TOML y JSON comparten escapes
+    return json.dumps(value, ensure_ascii=False)
+
+
+def dumps(settings: Settings) -> str:
+    """Serializa `Settings` al mismo formato que `config/settings.toml`."""
+    lines = [
+        "[app]",
+        f"poll_interval = {settings.poll_interval}",
+        f"poll_idle = {settings.poll_idle}",
+        f"idle_after = {settings.idle_after}",
+        f"ui_fps = {settings.ui_fps}",
+        f"overlay = {str(settings.overlay).lower()}",
+        f"log_level = {_quote(settings.log_level)}",
+        f"framebuffer = [{settings.framebuffer[0]}, {settings.framebuffer[1]}]",
+        "",
+        "[discord]",
+        f"min_interval = {settings.discord_min_interval}",
+        f"cooldown = {settings.discord_cooldown}",
+        "",
+        "[filter]",
+        f"ignore_file = {_quote(settings.ignore_file)}",
+        "",
+    ]
+
+    for device in settings.devices:
+        lines += [
+            "[[device]]",
+            f"name = {_quote(device.name)}",
+            f"serial = {_quote(device.serial)}",
+            f"window_title = {_quote(device.window_title)}",
+            f"enabled = {str(device.enabled).lower()}",
+            "",
+        ]
+        for watch in device.watches:
+            lines += [
+                "[[device.watch]]",
+                f"name = {_quote(watch.name)}",
+                f"x = [{watch.x[0]}, {watch.x[1]}]",
+                f"y = {watch.y}",
+                f"pitch = {watch.pitch}",
+                f"rows = {watch.rows}",
+                f"row_height = {watch.row_height}",
+                f"ocr = {str(watch.ocr).lower()}",
+                "",
+            ]
+
+    return "\n".join(lines)
+
+
+def save(settings: Settings, path: Path | None = None) -> Path:
+    """Escribe la configuracion de forma atomica (temporal + reemplazo)."""
+    path = path or DEFAULT_CONFIG
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_suffix(path.suffix + ".tmp")
+    temp.write_text(dumps(settings), encoding="utf-8")
+    temp.replace(path)
+    return path

@@ -33,6 +33,7 @@ class DeviceState:
     last_error: str = ""
     fps: float = 0.0
     watches: list[str] = field(default_factory=list)
+    frame_size: tuple[int, int] = (0, 0)
 
 
 def _plausible(text: str) -> bool:
@@ -75,7 +76,7 @@ class Engine:
                 watches=[w.name for w in device.watches],
             )
             for device in settings.devices
-            if device.enabled
+            if device.enabled and device.watches
         }
         self._threads: list[threading.Thread] = []
 
@@ -84,6 +85,9 @@ class Engine:
     def start(self) -> None:
         for device in self.settings.devices:
             if not device.enabled:
+                continue
+            if not device.watches:
+                log.warning("[%s] sin zona calibrada, se omite", device.name)
                 continue
             thread = threading.Thread(
                 target=self._run_device, args=(device,), name=f"dev-{device.name}", daemon=True
@@ -111,6 +115,7 @@ class Engine:
                     last_error=state.last_error,
                     fps=state.fps,
                     watches=list(state.watches),
+                    frame_size=state.frame_size,
                 )
                 for name, state in self.states.items()
             }
@@ -171,7 +176,8 @@ class Engine:
                 captures=captures,
                 errors=capturer.failures,
                 fps=round(fps, 2),
-                rows=watches[0].texts if watches else [],
+                rows=[text for text in watches[0].texts if _plausible(text)] if watches else [],
+                frame_size=(frame.shape[1], frame.shape[0]),
             )
 
             elapsed = time.monotonic() - started
