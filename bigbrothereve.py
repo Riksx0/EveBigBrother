@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lanzador compatible con el nombre antiguo. Usa `python -m evebb`."""
+"""Compatibility launcher for the old name. Use `python -m evebb`."""
 
 import sys
 from pathlib import Path

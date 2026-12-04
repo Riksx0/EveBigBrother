@@ -37,7 +37,7 @@ def find_window(title: str) -> int | None:
 
 def raise_window(hwnd: int) -> None:
     user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-    # HWND_TOPMOST sin mover ni redimensionar (el usuario decide el tamano)
+    # HWND_TOPMOST without moving or resizing (the user chooses the size)
     user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0003)
     user32.SetForegroundWindow(hwnd)
     user32.BringWindowToTop(hwnd)

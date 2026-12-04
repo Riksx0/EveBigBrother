@@ -1,10 +1,10 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""Build onedir de EveBigBrother.
+"""EveBigBrother onedir build.
 
-Uso:
+Usage:
     pyinstaller --noconfirm --clean EveBigBrother.spec
 
-Genera dist/EveBigBrother/ con el .exe, tessdata y los DLL de Tesseract.
+Produces dist/EveBigBrother/ with the .exe, tessdata and the Tesseract DLLs.
 """
 
 import glob
@@ -14,8 +14,8 @@ from PyInstaller.utils.hooks import collect_submodules
 
 SITE = os.path.join(os.getcwd(), ".venv", "Lib", "site-packages")
 
-# tesserocr carga libtesseract/libleptonica desde tesserocr.libs, un directorio
-# hermano del paquete que PyInstaller no descubre por su cuenta.
+# tesserocr loads libtesseract/libleptonica from tesserocr.libs, a sibling
+# directory of the package that PyInstaller does not discover on its own.
 tess_dlls = [(path, ".") for path in glob.glob(os.path.join(SITE, "tesserocr.libs", "*.dll"))]
 
 a = Analysis(

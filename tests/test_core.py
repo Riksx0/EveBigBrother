@@ -127,7 +127,7 @@ def test_config_ida_y_vuelta(tmp_path) -> None:
             Device(
                 name="Jita",
                 serial="127.0.0.1:5585",
-                watches=[Watch(name="naves", x=(793, 914), y=54, pitch=51.6, rows=6, row_height=38)],
+                watches=[Watch(name="ships", x=(793, 914), y=54, pitch=51.6, rows=6, row_height=38)],
             )
         ]
     )
@@ -137,6 +137,7 @@ def test_config_ida_y_vuelta(tmp_path) -> None:
     loaded = config.load(path)
     assert loaded.devices[0].name == "Jita"
     watch = loaded.devices[0].watches[0]
+    assert watch.name == "ships"
     assert watch.x == (793, 914)
     assert watch.pitch == 51.6
     assert watch.rows == 6
@@ -144,6 +145,19 @@ def test_config_ida_y_vuelta(tmp_path) -> None:
     text = path.read_text(encoding="utf-8")
     assert 'name = "Jita"' in text
     assert "[[device.watch]]" in text
+
+
+def test_config_migrates_legacy_watch_name(tmp_path) -> None:
+    path = tmp_path / "settings.toml"
+    path.write_text(
+        '[[device]]\nname = "Jita"\nserial = "127.0.0.1:5585"\n\n'
+        '[[device.watch]]\nname = "naves"\nx = [793, 914]\ny = 54\npitch = 51.6\nrows = 6\n',
+        encoding="utf-8",
+    )
+
+    loaded = config.load(path)
+
+    assert loaded.devices[0].watches[0].name == "ships"
 
 
 def test_parse_version_tolera_v_y_sufijos() -> None:
