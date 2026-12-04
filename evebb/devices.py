@@ -43,6 +43,16 @@ def connect(serial: str, timeout: float = 5.0) -> None:
         log.debug("connect(%s): %s", serial, exc)
 
 
+def kill_server() -> None:
+    """Para el servidor ADB empaquetado antes de actualizar (libera adb.exe)."""
+    import adbutils
+
+    try:
+        adbutils.adb.server_kill()
+    except Exception as exc:  # noqa: BLE001 - puede no haber servidor arrancado
+        log.debug("no se pudo parar el servidor ADB: %s", exc)
+
+
 @dataclass(slots=True)
 class GrabResult:
     frame: np.ndarray | None

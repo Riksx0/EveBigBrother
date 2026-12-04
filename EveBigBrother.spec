@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""Build onedir de Eve Big Brother.
+"""Build onedir de EveBigBrother.
 
 Uso:
     pyinstaller --noconfirm --clean EveBigBrother.spec
@@ -30,7 +30,12 @@ a = Analysis(
         ("corporation_names.txt", "."),
         (".env.example", "."),
     ],
-    hiddenimports=["tesserocr", *collect_submodules("adbutils")],
+    hiddenimports=[
+        "tesserocr",
+        "evebb.updater",
+        "evebb.updatedialog",
+        *collect_submodules("adbutils"),
+    ],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

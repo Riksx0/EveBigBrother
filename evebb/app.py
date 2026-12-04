@@ -8,7 +8,7 @@ import threading
 import tkinter as tk
 from pathlib import Path
 
-from . import config, paths
+from . import config, paths, updater
 from .config import Settings
 from .engine import Engine
 from .notify import Notifier
@@ -16,6 +16,7 @@ from .ocr import Ocr
 from .setup import SetupScreen
 from .theme import BG
 from .ui import LiveScreen
+from .updatedialog import UpdateDialog
 
 log = logging.getLogger(__name__)
 
@@ -35,10 +36,11 @@ class App:
         self.notifier: Notifier | None = None
         self.stop: threading.Event | None = None
         self.live: LiveScreen | None = None
+        self._update_dialog = None
         self._closing = False
 
         self.root = tk.Tk()
-        self.root.title("Eve Big Brother")
+        self.root.title("EveBigBrother")
         self.root.configure(bg=BG)
         self.root.geometry("740x880")
         self.root.minsize(700, 760)
@@ -52,6 +54,7 @@ class App:
 
         self.setup = SetupScreen(self.root, self)
         self.setup.pack(fill="both", expand=True)
+        self.root.after(1200, self._check_updates)
 
     # ------------------------------------------------------------------ API
 
@@ -139,6 +142,33 @@ class App:
         self.root.destroy()
 
     # -------------------------------------------------------------- interno
+
+    def _check_updates(self) -> None:
+        """Comprueba si hay una version nueva sin bloquear el arranque."""
+        if not updater.updates_supported():
+            return
+
+        def work() -> None:
+            info = updater.check_for_update()
+            if info is None:
+                return
+            try:
+                self.root.after(0, lambda: self._offer_update(info))
+            except tk.TclError:
+                pass
+
+        threading.Thread(target=work, name="update-check", daemon=True).start()
+
+    def _offer_update(self, info: updater.UpdateInfo) -> None:
+        if self._update_dialog is not None or self._closing:
+            return
+        dialog = UpdateDialog(self, info)
+        dialog.bind("<Destroy>", self._update_closed, add="+")
+        self._update_dialog = dialog
+
+    def _update_closed(self, event) -> None:
+        if event.widget is self._update_dialog:
+            self._update_dialog = None
 
     def _tk_error(self, exc_type, value, traceback) -> None:
         log.error("error de interfaz: %s", value, exc_info=(exc_type, value, traceback))

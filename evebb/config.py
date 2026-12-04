@@ -1,4 +1,4 @@
-"""Configuracion de Eve Big Brother (TOML)."""
+"""Configuracion de EveBigBrother (TOML)."""
 
 from __future__ import annotations
 

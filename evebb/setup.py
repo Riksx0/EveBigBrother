@@ -12,6 +12,7 @@ import cv2
 import requests
 from PIL import Image, ImageTk
 
+from . import __version__ as APP_VERSION
 from . import config, devices, envfile, probe
 from .config import Device, Settings, Watch
 from .theme import (
@@ -75,11 +76,11 @@ class SetupScreen(tk.Frame):
     def _build_header(self) -> None:
         bar = tk.Frame(self, bg=BG)
         bar.pack(fill="x", padx=14, pady=(12, 2))
-        tk.Label(bar, text="EVE BIG BROTHER", fg=ACCENT, bg=BG, font=(MONO, 14, "bold")).pack(side="left")
+        tk.Label(bar, text="EveBigBrother", fg=ACCENT, bg=BG, font=(MONO, 14, "bold")).pack(side="left")
         tk.Label(bar, text="solo lectura · deteccion + alertas", fg=MUTED, bg=BG, font=(FONT, 8)).pack(
             side="left", padx=10
         )
-        tk.Label(bar, text="v3", fg=MUTED, bg=BG, font=(MONO, 8)).pack(side="right")
+        tk.Label(bar, text=f"v{APP_VERSION}", fg=MUTED, bg=BG, font=(MONO, 8)).pack(side="right")
 
         sub = tk.Frame(self, bg=BG)
         sub.pack(fill="x", padx=14, pady=(0, 6))
@@ -318,7 +319,7 @@ class SetupScreen(tk.Frame):
             try:
                 response = requests.post(
                     hook,
-                    data={"content": "**Eve Big Brother** · prueba de conexión ✅"},
+                    data={"content": "**EveBigBrother** · prueba de conexión ✅"},
                     timeout=10,
                 )
                 ok = response.status_code in (200, 204)

@@ -155,7 +155,7 @@ class LiveScreen(tk.Frame):
         bar = tk.Frame(self, bg=BG)
         bar.pack(fill="x", padx=12, pady=(10, 4))
 
-        tk.Label(bar, text="EVE BIG BROTHER", fg=ACCENT, bg=BG, font=("Consolas", 13, "bold")).pack(side="left")
+        tk.Label(bar, text="EveBigBrother", fg=ACCENT, bg=BG, font=("Consolas", 13, "bold")).pack(side="left")
         tk.Label(bar, text="solo lectura · deteccion + alertas", fg=MUTED, bg=BG, font=("Segoe UI", 8)).pack(
             side="left", padx=10
         )

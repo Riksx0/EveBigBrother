@@ -1,4 +1,4 @@
-# Eve Big Brother
+# EveBigBrother
 
 Vigilancia pasiva de emuladores Android: lee la pantalla por ADB, detecta cambios en
 listas del juego y avisa a Discord con una captura.
@@ -147,6 +147,43 @@ Genera `dist/EveBigBrother/EveBigBrother.exe` (onedir). Los datos de usuario
 (configuración y filtro) se guardan en `%APPDATA%\EveBigBrother`; no hace falta Python ni
 `adb` aparte: el ejecutable lleva lo necesario.
 
+### Actualizaciones automáticas
+
+Al arrancar, el `.exe` consulta la última release de GitHub. Si hay una versión más nueva
+muestra un aviso con las notas y un único botón **Actualizar**:
+
+1. descarga el `.zip` de la release,
+2. la app se cierra,
+3. un script reemplaza los archivos y
+4. vuelve a abrirse ya en la versión nueva.
+
+No hay que borrar nada ni volver a instalar. La configuración, el webhook y los emuladores
+calibrados se conservan porque viven en `%APPDATA%\EveBigBrother`.
+
+> Instala la app en una carpeta donde puedas escribir (por ejemplo
+> `C:\Users\tu_usuario\EveBigBrother`). En `Archivos de programa` Windows bloquea el
+> reemplazo y la actualización no podrá aplicarse.
+
+#### Publicar una actualización (mantenedor)
+
+1. Sube `__version__` en `evebb/__init__.py` y la versión de `pyproject.toml`.
+2. Compila con `pyinstaller EveBigBrother.spec`.
+3. Comprime **el contenido** de `dist/EveBigBrother` (el `.exe` y `_internal/`) en un zip
+   llamado por ejemplo `EveBigBrother-win64.zip`.
+4. Crea una release en GitHub con tag `vX.Y.Z` (por ejemplo `v3.2.0`) y adjunta ese zip.
+   El tag es la versión que verán los usuarios.
+
+La app elige el primer `.zip` cuyo nombre contenga `EveBigBrother`. Para probar sin publicar
+nada puedes apuntar a un manifiesto propio:
+
+```powershell
+$env:EVEBB_UPDATE_URL = "https://tu-servidor/manifest.json"
+```
+
+```json
+{"version": "9.9.9", "url": "https://tu-servidor/EveBigBrother.zip", "notes": "prueba"}
+```
+
 ### Overlay (opcional)
 
 Dibuja un marco que brilla sobre la zona analizada, encima de la ventana del emulador.
@@ -176,6 +213,8 @@ evebb/
   __main__.py    entrada, argumentos, logging
   app.py         controlador GUI: arrancar/parar camaras
   setup.py       pantalla de inicio, añadir emuladores y calibracion
+  updatedialog.py  aviso y aplicacion de actualizaciones
+  updater.py     comprobacion, descarga y reemplazo del .exe
   config.py      carga/guardado de TOML y dataclasses
   devices.py     descubrimiento ADB y captura de un frame
   probe.py       autodeteccion de la rejilla al dibujar la zona

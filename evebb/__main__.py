@@ -102,7 +102,7 @@ def _run_headless(settings: config.Settings, workers: int) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="evebb", description="Eve Big Brother: deteccion pasiva + alertas")
+    parser = argparse.ArgumentParser(prog="evebb", description="EveBigBrother: deteccion pasiva + alertas")
     parser.add_argument("--config", type=Path, default=config.DEFAULT_CONFIG)
     parser.add_argument("--headless", action="store_true", help="sin interfaz, solo log y alertas")
     parser.add_argument("--overlay", action="store_true", help="activa el marco flotante sobre el emulador")
@@ -159,7 +159,7 @@ def _gui_fatal(message: str) -> None:
 
         root = tk.Tk()
         root.withdraw()
-        messagebox.showerror("Eve Big Brother", message)
+        messagebox.showerror("EveBigBrother", message)
         root.destroy()
     except Exception:  # noqa: BLE001
         pass

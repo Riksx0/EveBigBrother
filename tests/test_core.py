@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import zipfile
+
 import numpy as np
 import pytest
 
-from evebb import config, probe
+from evebb import config, probe, updater
 from evebb.config import Device, Settings, Watch, load_tokens
 from evebb.ocr import normalize
 from evebb.vision import is_changed, signature
@@ -142,3 +144,57 @@ def test_config_ida_y_vuelta(tmp_path) -> None:
     text = path.read_text(encoding="utf-8")
     assert 'name = "Jita"' in text
     assert "[[device.watch]]" in text
+
+
+def test_parse_version_tolera_v_y_sufijos() -> None:
+    assert updater.parse_version("v3.1.2") == (3, 1, 2)
+    assert updater.parse_version("3.2") == (3, 2, 0)
+    assert updater.parse_version("") == (0, 0, 0)
+
+
+def test_is_newer_compara_por_componentes() -> None:
+    assert updater.is_newer("3.1.0", "3.0.9")
+    assert updater.is_newer("v4.0.0", "3.9.9")
+    assert not updater.is_newer("3.1.0", "3.1.0")
+    assert not updater.is_newer("3.0.9", "3.1.0")
+
+
+def test_pick_asset_elige_el_zip_del_programa() -> None:
+    assets = [
+        {"name": "notas.txt", "browser_download_url": "https://x/notas.txt"},
+        {"name": "otra-cosa.zip", "browser_download_url": "https://x/otra.zip"},
+        {"name": "EveBigBrother-win64.zip", "browser_download_url": "https://x/eve.zip"},
+    ]
+    picked = updater.pick_asset(assets)
+
+    assert picked is not None
+    assert picked["browser_download_url"] == "https://x/eve.zip"
+    assert updater.pick_asset([{"name": "solo.txt"}]) is None
+
+
+def test_extract_localiza_el_exe_dentro_de_una_carpeta(tmp_path) -> None:
+    package = tmp_path / "package" / "EveBigBrother"
+    (package / "_internal").mkdir(parents=True)
+    (package / "EveBigBrother.exe").write_bytes(b"exe")
+    (package / "_internal" / "dato.txt").write_text("x", encoding="utf-8")
+
+    archive = tmp_path / "update.zip"
+    with zipfile.ZipFile(archive, "w") as handle:
+        for path in package.rglob("*"):
+            if path.is_file():
+                handle.write(path, path.relative_to(tmp_path / "package"))
+
+    workdir = tmp_path / "work"
+    workdir.mkdir()
+    root = updater.extract(archive, workdir)
+
+    assert (root / "EveBigBrother.exe").exists()
+    assert (root / "_internal" / "dato.txt").exists()
+
+
+def test_make_update_script_inyecta_rutas_y_pid(tmp_path) -> None:
+    script = updater.make_update_script(tmp_path / "new", tmp_path / "app", 4321, tmp_path / "update.log")
+
+    assert "4321" in script
+    assert str(tmp_path / "app") in script
+    assert "robocopy" in script
