@@ -591,6 +591,7 @@ class CalibrationDialog(tk.Toplevel):
 
     def _press(self, event) -> None:
         if self.frame is None:
+            self.info.configure(text="espera a que termine la captura para poder dibujar…", fg=ALERT)
             return
         self._drag_start = (event.x, event.y)
         if self._drag_id is not None:
@@ -614,6 +615,7 @@ class CalibrationDialog(tk.Toplevel):
         left, right = sorted((x0, event.x))
         top, bottom = sorted((y0, event.y))
         if right - left < 8 or bottom - top < 6:
+            self.info.configure(text="el recuadro es muy pequeño; arrastra sobre la lista de nombres", fg=ALERT)
             return
 
         fx1, fy1 = self._to_frame(left, top)
