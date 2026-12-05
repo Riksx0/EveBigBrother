@@ -11,11 +11,12 @@ from queue import Queue
 import cv2
 import numpy as np
 
-from . import vision
+from . import probe, vision
+from . import system as system_module
 from .capture import Capturer
 from .config import Device, Settings, Watch
 from .notify import Alert
-from .ocr import Ocr
+from .ocr import Ocr, is_plausible
 
 log = logging.getLogger(__name__)
 
@@ -23,6 +24,10 @@ log = logging.getLogger(__name__)
 # accepting it as the initial state.
 EMPTY_GRACE = 1.0
 STABLE_SECONDS = 0.25
+
+# The HUD label changes only when the pilot jumps; reading it every few
+# seconds is enough and keeps the extra OCR cost low.
+SYSTEM_INTERVAL = 6.0
 
 # Text drawn by the game when the panel has no results. It is not a pilot.
 _PLACEHOLDER_MARKERS = (
@@ -45,6 +50,7 @@ def _is_placeholder(text: str) -> bool:
 class DeviceState:
     name: str
     serial: str
+    system: str = ""
     status: str = "starting"
     preview: np.ndarray | None = None
     rows: list[str] = field(default_factory=list)
@@ -55,11 +61,6 @@ class DeviceState:
     fps: float = 0.0
     watches: list[str] = field(default_factory=list)
     frame_size: tuple[int, int] = (0, 0)
-
-
-def _plausible(text: str) -> bool:
-    """Discard OCR noise: at least one token of 4+ characters is required."""
-    return any(len(token) >= 4 for token in text.split())
 
 
 class _WatchState:
@@ -104,6 +105,7 @@ class Engine:
             device.name: DeviceState(
                 name=device.name,
                 serial=device.serial,
+                system=device.system,
                 watches=[w.name for w in device.watches],
             )
             for device in settings.devices
@@ -137,6 +139,7 @@ class Engine:
                 name: DeviceState(
                     name=state.name,
                     serial=state.serial,
+                    system=state.system,
                     status=state.status,
                     preview=None if state.preview is None else state.preview,
                     rows=list(state.rows),
@@ -166,6 +169,7 @@ class Engine:
         watches = [_WatchState(w) for w in device.watches]
         last_change = time.monotonic()
         last_capture = 0.0
+        last_system = 0.0
         fps = 0.0
         captures = 0
 
@@ -190,6 +194,14 @@ class Engine:
                     fps = 0.85 * fps + 0.15 * (1.0 / delta)
             last_capture = now
 
+            if device.system_zone and now - last_system >= SYSTEM_INTERVAL:
+                last_system = now
+                label = system_module.read_system(frame, device.system_zone, self.ocr)
+                if label and label != device.system:
+                    device.system = label
+                    self._update(device.name, system=label)
+                    log.info("[%s] system detected: %s", device.name, label)
+
             changed = False
             for watch_state in watches:
                 if self.stop.is_set():
@@ -208,7 +220,9 @@ class Engine:
                 errors=capturer.failures,
                 fps=round(fps, 2),
                 rows=[
-                    text for text in watches[0].texts if _plausible(text) and not _is_placeholder(text)
+                    text
+                    for text in watches[0].texts
+                    if is_plausible(text) and not _is_placeholder(text)
                 ]
                 if watches
                 else [],
@@ -221,7 +235,7 @@ class Engine:
             self.stop.wait(max(0.0, interval - elapsed))
 
         capturer.close()
-        log.info("[%s] thread finished", device.name)
+        log.info("[%s] thread finished", device.label)
 
     def _process_watch(self, device: Device, frame: np.ndarray, ws: _WatchState) -> bool:
         watch = ws.watch
@@ -254,20 +268,29 @@ class Engine:
             sig = ws.sigs[index]
             key = vision.signature_bytes(sig) if sig is not None else str(index)
             if watch.ocr:
-                ws.texts[index] = self.ocr.text(vision.crop_gray(frame, box), key)
+                # the row holds the name on the first line and the ship type on
+                # the second one: OCR only the first band
+                y0 = int(round(index * watch.pitch))
+                bands = probe.find_bands(mask[y0 : y0 + watch.row_height])
+                name_height = bands[0][1] + 3 if bands else int(watch.row_height * 0.62)
+                name_height = max(10, min(watch.row_height, name_height))
+                name_box = (box[0], box[1], box[2], box[1] + name_height)
+                ws.texts[index] = self.ocr.text(
+                    vision.crop_text(frame, name_box, scale=4), key
+                )
             else:
                 ws.texts[index] = ""
 
         now = time.monotonic()
         current = [
-            text for text in ws.texts if _plausible(text) and not _is_placeholder(text)
+            text for text in ws.texts if is_plausible(text) and not _is_placeholder(text)
         ]
 
         if not ws.initialized:
             if current:
                 ws.confirmed = current
                 ws.initialized = True
-                log.info("[%s/%s] initial state: %d row(s)", device.name, watch.name, len(current))
+                log.info("[%s/%s] initial state: %d row(s)", device.label, watch.name, len(current))
                 return True
             # Starting with an empty list must still set the baseline: otherwise
             # the first ship that appears is mistaken for the initial state.
@@ -275,7 +298,7 @@ class Engine:
                 return True
             ws.confirmed = []
             ws.initialized = True
-            log.info("[%s/%s] initial state: empty, waiting for ships", device.name, watch.name)
+            log.info("[%s/%s] initial state: empty, waiting for ships", device.label, watch.name)
             return True
 
         if not current:
@@ -292,7 +315,7 @@ class Engine:
                 return True
             ws.confirmed = []
             ws.pending = None
-            log.info("[%s/%s] list is now empty", device.name, watch.name)
+            log.info("[%s/%s] list is now empty", device.label, watch.name)
             return True
 
         if current == ws.confirmed:
@@ -321,11 +344,11 @@ class Engine:
         if not added and not removed:
             return True
 
-        log.info("[%s/%s] change: +%d -%d", device.name, watch.name, len(added), len(removed))
+        log.info("[%s/%s] change: +%d -%d", device.label, watch.name, len(added), len(removed))
         self._update(device.name, status="alert", last_alert=time.time())
         self.alerts.put(
             Alert(
-                device=device.name,
+                device=device.label,
                 watch=watch.name,
                 added=added,
                 removed=removed,

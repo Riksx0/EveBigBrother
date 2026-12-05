@@ -13,6 +13,8 @@ from .paths import config_path
 BASE_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG = config_path()
 
+Rect = tuple[int, int, int, int]
+
 
 @dataclass(slots=True)
 class Watch:
@@ -43,6 +45,13 @@ class Device:
     watches: list[Watch] = field(default_factory=list)
     window_title: str = ""
     enabled: bool = True
+    system: str = ""
+    system_zone: Rect | None = None
+
+    @property
+    def label(self) -> str:
+        """Name shown in the UI, alerts and logs."""
+        return self.system or self.name
 
 
 @dataclass(slots=True)
@@ -113,6 +122,11 @@ def load(path: Path | None = None) -> Settings:
                     ocr=bool(w.get("ocr", True)),
                 )
             )
+        zone = entry.get("system_zone")
+        system_zone: Rect | None = None
+        if isinstance(zone, list) and len(zone) == 4:
+            system_zone = (int(zone[0]), int(zone[1]), int(zone[2]), int(zone[3]))
+
         settings.devices.append(
             Device(
                 name=str(entry["name"]),
@@ -120,6 +134,8 @@ def load(path: Path | None = None) -> Settings:
                 watches=watches,
                 window_title=str(entry.get("window_title", "")),
                 enabled=bool(entry.get("enabled", True)),
+                system=str(entry.get("system", "")),
+                system_zone=system_zone,
             )
         )
 
@@ -159,8 +175,13 @@ def dumps(settings: Settings) -> str:
             f"serial = {_quote(device.serial)}",
             f"window_title = {_quote(device.window_title)}",
             f"enabled = {str(device.enabled).lower()}",
-            "",
         ]
+        if device.system:
+            lines.append(f"system = {_quote(device.system)}")
+        if device.system_zone is not None:
+            x1, y1, x2, y2 = device.system_zone
+            lines.append(f"system_zone = [{x1}, {y1}, {x2}, {y2}]")
+        lines.append("")
         for watch in device.watches:
             lines += [
                 "[[device.watch]]",

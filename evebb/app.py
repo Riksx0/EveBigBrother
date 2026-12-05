@@ -70,7 +70,8 @@ class App:
             log.error("no calibrated emulators; cameras not started")
             return
 
-        workers = max(1, min(8, 2 * len(active)))
+        # each worker loads three script models; keep the pool small
+        workers = max(1, min(4, 2 * len(active)))
         if self.ocr is None:
             self.ocr = Ocr(paths.tessdata_dir(), workers=workers)
 

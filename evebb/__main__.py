@@ -55,7 +55,7 @@ def _set_dpi_awareness() -> None:
 
 def _run_headless(settings: config.Settings, workers: int) -> int:
     log = logging.getLogger("evebb")
-    log.info("devices: %s", ", ".join(d.name for d in settings.devices))
+    log.info("devices: %s", ", ".join(d.label for d in settings.devices))
     log.info("ocr: %d worker(s) | framebuffer %dx%d", workers, *settings.framebuffer)
 
     ignore = config.load_tokens(paths.ignore_list_path(settings.ignore_file))
@@ -133,7 +133,7 @@ def main(argv: list[str] | None = None) -> int:
             _gui_fatal(message)
         return 2
 
-    workers = args.ocr_workers or max(1, min(4, (os.cpu_count() or 4) // 2))
+    workers = args.ocr_workers or max(1, min(2, (os.cpu_count() or 4) // 4))
 
     if args.headless:
         if not settings.devices:

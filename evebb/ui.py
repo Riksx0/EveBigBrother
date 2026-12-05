@@ -44,9 +44,10 @@ class DeviceCard(tk.Frame):
         header.pack(fill="x", padx=10, pady=(8, 2))
         self.dot = tk.Label(header, text="●", fg=MUTED, bg=PANEL, font=("Consolas", 12))
         self.dot.pack(side="left")
-        tk.Label(header, text=state.name, fg=TEXT, bg=PANEL, font=("Segoe UI", 10, "bold")).pack(
-            side="left", padx=6
+        self.title = tk.Label(
+            header, text=state.system or state.name, fg=TEXT, bg=PANEL, font=("Segoe UI", 10, "bold")
         )
+        self.title.pack(side="left", padx=6)
         self.meta = tk.Label(header, text=state.serial, fg=MUTED, bg=PANEL, font=("Consolas", 8))
         self.meta.pack(side="left")
         self.status = tk.Label(header, text="starting", fg=MUTED, bg=PANEL, font=("Consolas", 9))
@@ -80,6 +81,9 @@ class DeviceCard(tk.Frame):
         self.configure(highlightbackground=border)
 
         self.dot.configure(fg=colour)
+        label = state.system or state.name
+        if self.title.cget("text") != label:
+            self.title.configure(text=label)
         self.status.configure(text=state.status, fg=colour)
         self.stats.configure(
             text=(

@@ -13,8 +13,10 @@ import requests
 from PIL import Image, ImageTk
 
 from . import __version__ as APP_VERSION
-from . import config, devices, envfile, probe
-from .config import Device, Settings, Watch
+from . import config, devices, envfile, paths, probe
+from . import system as system_module
+from .config import Device, Rect, Settings, Watch
+from .ocr import Ocr
 from .theme import (
     ACCENT,
     ALERT,
@@ -209,6 +211,15 @@ class SetupScreen(tk.Frame):
 
         tk.Label(inner, text=device.serial, fg=MUTED, bg=PANEL_ALT, font=(MONO, 8)).pack(side="left")
 
+        if device.system:
+            tk.Label(
+                inner,
+                text=f"·  system {device.system}",
+                fg=ACCENT,
+                bg=PANEL_ALT,
+                font=(MONO, 8),
+            ).pack(side="left", padx=8)
+
         zone = device.watches[0] if device.watches else None
         zone_text = f"{zone.rows} rows · pitch {zone.pitch:g} px" if zone else "not calibrated"
         tk.Label(inner, text=f"·  {zone_text}", fg=OK if zone else ALERT, bg=PANEL_ALT, font=(MONO, 8)).pack(
@@ -296,7 +307,7 @@ class SetupScreen(tk.Frame):
         ManualDialog(self, self.settings, self.refresh)
 
     def _remove(self, device: Device) -> None:
-        if not messagebox.askyesno("Remove emulator", f"Remove “{device.name}” from the list?"):
+        if not messagebox.askyesno("Remove emulator", f"Remove “{device.label}” from the list?"):
             return
         self.settings.devices = [d for d in self.settings.devices if d is not device]
         self.refresh()
@@ -347,7 +358,7 @@ class SetupScreen(tk.Frame):
             messagebox.showerror("No emulators", "Add at least one emulator before starting.")
             return
 
-        missing = [d.name for d in self.settings.devices if not d.watches]
+        missing = [d.label for d in self.settings.devices if not d.watches]
         if missing:
             messagebox.showerror(
                 "Not calibrated",
@@ -490,9 +501,13 @@ class CalibrationDialog(tk.Toplevel):
         self.scale = 1.0
         self._drag_start: tuple[float, float] | None = None
         self._drag_id: int | None = None
-        self._rect: tuple[int, int, int, int] | None = None
+        self._rect: Rect | None = None
+        self.system = device.system
+        self.system_rect: Rect | None = device.system_zone
+        self.mode = "ships"
+        self._temp_ocr: Ocr | None = None
 
-        self.title(f"Calibrate · {device.name}")
+        self.title(f"Calibrate · {device.label}")
         self.configure(bg=BG)
         self.resizable(False, False)
         self.transient(parent.winfo_toplevel())
@@ -507,8 +522,29 @@ class CalibrationDialog(tk.Toplevel):
 
         head = tk.Frame(body, bg=BG)
         head.pack(fill="x", pady=(0, 6))
-        tk.Label(head, text=self.device.name, fg=TEXT, bg=BG, font=(FONT, 10, "bold")).pack(side="left")
+        tk.Label(head, text=self.device.label, fg=TEXT, bg=BG, font=(FONT, 10, "bold")).pack(side="left")
         tk.Label(head, text=self.device.serial, fg=MUTED, bg=BG, font=(MONO, 8)).pack(side="left", padx=8)
+
+        mode = tk.Frame(body, bg=BG)
+        mode.pack(fill="x", pady=(0, 6))
+        tk.Label(mode, text="draw:", fg=MUTED, bg=BG, font=(FONT, 8)).pack(side="left")
+        self.mode_var = tk.StringVar(value="ships")
+        for value, text in (("ships", "Ship list"), ("system", "System label")):
+            tk.Radiobutton(
+                mode,
+                text=text,
+                variable=self.mode_var,
+                value=value,
+                command=self._set_mode,
+                bg=BG,
+                fg=TEXT,
+                selectcolor=PANEL,
+                activebackground=BG,
+                activeforeground=TEXT,
+                font=(FONT, 8),
+                highlightthickness=0,
+                bd=0,
+            ).pack(side="left", padx=(8, 0))
 
         self.canvas = tk.Canvas(body, width=CANVAS_W, height=CANVAS_H, bg="#000000", highlightthickness=0)
         self.canvas.pack()
@@ -615,13 +651,7 @@ class CalibrationDialog(tk.Toplevel):
         self.photo = ImageTk.PhotoImage(Image.fromarray(image))
         self.canvas.delete("all")
         self.canvas.create_image(0, 0, image=self.photo, anchor="nw")
-        self.info.configure(
-            text=(
-                f"{width}x{height} · draw a box covering the name list (including empty slots).\n"
-                "No ships? Press “Empty list” after drawing to estimate the rows."
-            ),
-            fg=MUTED,
-        )
+        self.info.configure(text=self._instructions(), fg=MUTED)
         self._rect = None
         self.calibration = None
         self.empty_button.configure(state="disabled")
@@ -629,7 +659,24 @@ class CalibrationDialog(tk.Toplevel):
         self.rows_var.set("")
         self.pitch_box.configure(state="disabled")
         self.rows_box.configure(state="disabled")
-        self.save_button.configure(state="disabled")
+        self.save_button.configure(state="normal" if self.system_rect else "disabled")
+        self._draw_calibration()
+
+    def _instructions(self) -> str:
+        if self.mode == "system":
+            return (
+                "draw a box around the system label (for example “Jita 0.9”).\n"
+                "The detected system will name this emulator."
+            )
+        return (
+            "draw a box covering the name list (including empty slots).\n"
+            "No ships? Press “Empty list” after drawing to estimate the rows."
+        )
+
+    def _set_mode(self) -> None:
+        self.mode = self.mode_var.get()
+        self.info.configure(text=self._instructions(), fg=MUTED)
+        self._draw_calibration()
 
     # --------------------------------------------------------------- drawing
 
@@ -667,6 +714,10 @@ class CalibrationDialog(tk.Toplevel):
 
         fx1, fy1 = self._to_frame(left, top)
         fx2, fy2 = self._to_frame(right, bottom)
+        if self.mode == "system":
+            self._set_system((fx1, fy1, fx2, fy2))
+            return
+
         self._rect = (fx1, fy1, fx2, fy2)
         self.empty_button.configure(state="normal")
 
@@ -691,30 +742,80 @@ class CalibrationDialog(tk.Toplevel):
         self._set_calibration(calibration)
 
     def _draw_calibration(self) -> None:
-        if self.calibration is None:
-            return
         self.canvas.delete("grid")
-        watch = self.calibration.watch
-        for top, bottom in self.calibration.bands:
+        if self.calibration is not None:
+            watch = self.calibration.watch
+            for top, bottom in self.calibration.bands:
+                self.canvas.create_rectangle(
+                    watch.x[0] * self.scale,
+                    top * self.scale,
+                    watch.x[1] * self.scale,
+                    bottom * self.scale,
+                    outline=OK,
+                    width=2,
+                    tags="grid",
+                )
             self.canvas.create_rectangle(
                 watch.x[0] * self.scale,
-                top * self.scale,
+                watch.y * self.scale,
                 watch.x[1] * self.scale,
-                bottom * self.scale,
-                outline=OK,
+                (watch.y + watch.pitch * watch.rows) * self.scale,
+                outline=ALERT,
                 width=2,
+                dash=(4, 3),
                 tags="grid",
             )
-        self.canvas.create_rectangle(
-            watch.x[0] * self.scale,
-            watch.y * self.scale,
-            watch.x[1] * self.scale,
-            (watch.y + watch.pitch * watch.rows) * self.scale,
-            outline=ALERT,
-            width=2,
-            dash=(4, 3),
-            tags="grid",
-        )
+
+        if self.system_rect is not None:
+            x1, y1, x2, y2 = self.system_rect
+            self.canvas.create_rectangle(
+                x1 * self.scale,
+                y1 * self.scale,
+                x2 * self.scale,
+                y2 * self.scale,
+                outline=ACCENT,
+                width=2,
+                dash=(2, 2),
+                tags="grid",
+            )
+            self.canvas.create_text(
+                x1 * self.scale + 3,
+                y1 * self.scale + 2,
+                text=f"system: {self.system or '…'}",
+                fill=ACCENT,
+                anchor="nw",
+                font=(MONO, 8),
+                tags="grid",
+            )
+
+    def _set_system(self, rect: Rect) -> None:
+        self.system_rect = rect
+        error = ""
+        try:
+            self.system = system_module.read_system(self.frame, rect, self._ocr())
+        except Exception as exc:  # noqa: BLE001 - show the error instead of crashing
+            log.exception("could not read the system label")
+            self.system = ""
+            error = str(exc)
+        self._draw_calibration()
+        if self.system:
+            self.info.configure(
+                text=f"system: “{self.system}” · this will name the emulator", fg=OK
+            )
+        elif error:
+            self.info.configure(text=f"could not read the system label: {error}", fg=ALERT)
+        else:
+            self.info.configure(
+                text="could not read the system label; draw it again or check the box.", fg=ALERT
+            )
+        self.save_button.configure(state="normal")
+
+    def _ocr(self) -> Ocr:
+        if self.app.ocr is not None:
+            return self.app.ocr
+        if self._temp_ocr is None:
+            self._temp_ocr = Ocr(paths.tessdata_dir(), workers=1)
+        return self._temp_ocr
 
     def _set_calibration(self, calibration: probe.Calibration) -> None:
         self.calibration = calibration
@@ -827,8 +928,19 @@ class CalibrationDialog(tk.Toplevel):
         self.device.watches.append(watch)
 
     def _save(self) -> None:
-        if self.calibration is None:
+        if self.calibration is None and self.system_rect is None:
             return
-        self._apply(self.calibration.watch)
+        if self.calibration is not None:
+            self._apply(self.calibration.watch)
+        if self.system_rect is not None:
+            self.device.system_zone = self.system_rect
+        if self.system:
+            self.device.system = self.system
         self.on_saved()
         self.destroy()
+
+    def destroy(self) -> None:  # noqa: A003 - same name as tkinter
+        if self._temp_ocr is not None:
+            self._temp_ocr.close()
+            self._temp_ocr = None
+        super().destroy()

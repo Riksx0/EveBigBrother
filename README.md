@@ -33,6 +33,10 @@ Design highlights:
 - **Cached OCR**: each row is identified by a hash of its signature. If it did not change,
   Tesseract is not called. At rest the OCR cost is zero.
 - **In-process Tesseract** (`tesserocr`), not a process per call.
+- **Latin, Cyrillic and CJK names**: each script has its own model and the best
+  confident result wins, so `[LASD]Korinfec`, `Иван Петров` and `玩家名字` all work.
+- **System label**: the calibrated HUD rectangle is read while running, and the
+  detected solar system (for example `Jita`) names the emulator in the dashboard.
 - **Adaptive backoff**: polls fast when there is movement and drops to 2 s when idle.
 
 Measured on a 960x540 emulator: **~2.9% of one core** and ~1.3 captures/s.
@@ -46,12 +50,19 @@ Measured on a 960x540 emulator: **~2.9% of one core** and ~1.3 captures/s.
   measured there.
 
 Tesseract is no longer installed separately: the `tesserocr` dependency provides it. You only
-need to download the language model:
+need to download the language models. The `tessdata_best` versions are recommended because the
+in-game font is small:
 
 ```powershell
 mkdir tessdata
-Invoke-WebRequest -Uri "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/eng.traineddata" -OutFile "tessdata\eng.traineddata"
+$base = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/main"
+foreach ($lang in "eng", "rus", "chi_sim", "chi_tra") {
+    Invoke-WebRequest -Uri "$base/$lang.traineddata" -OutFile "tessdata\$lang.traineddata"
+}
 ```
+
+Latin-only setups can keep just `eng`, but Russian and Chinese pilot names need `rus` and
+`chi_sim`/`chi_tra`.
 
 ## Installation
 
@@ -80,9 +91,11 @@ you want to fine-tune something or prepare a configuration before opening the pr
 
 ```toml
 [[device]]
-name = "Jita"
+name = "Jita"              # fallback name if the system cannot be read
 serial = "127.0.0.1:5585"
 window_title = ""          # only for the overlay
+system = "Jita"            # last system detected in the HUD
+system_zone = [70, 5, 210, 45]   # HUD rectangle with the system label
 
 [[device.watch]]
 name = "ships"

@@ -11,10 +11,11 @@ import pytest
 
 from evebb import config, probe, updater
 from evebb import engine as engine_module
+from evebb import system as system_module
 from evebb.config import Device, Settings, Watch, load_tokens
 from evebb.engine import Engine, _WatchState
-from evebb.ocr import normalize
-from evebb.vision import is_changed, signature
+from evebb.ocr import OcrResult, best_result, is_plausible, normalize
+from evebb.vision import crop_text, is_changed, signature
 
 
 @pytest.mark.parametrize(
@@ -72,9 +73,10 @@ def _panel(rows: int = 6, pitch: int = 52, top: int = 54) -> np.ndarray:
 
 
 def _filled_row() -> np.ndarray:
-    """A solid block strong enough to always pass the signature threshold."""
+    """A bright block inside the row, with dark background around it."""
     frame = np.zeros((540, 960, 3), np.uint8)
-    frame[54:92, 800:900] = 255
+    frame[:] = (20, 20, 24)
+    frame[58:68, 805:850] = 255
     return frame
 
 
@@ -169,7 +171,10 @@ def test_engine_descarta_la_cabecera_del_panel() -> None:
 
 class _FakeOcr:
     def text(self, gray_row: np.ndarray, key: str) -> str:
-        return "Pilot" if (gray_row > 200).any() else ""
+        # crop_text returns black text over white padding, so look at ink only
+        height, width = gray_row.shape[:2]
+        centre = gray_row[height // 4 : 3 * height // 4, width // 4 : 3 * width // 4]
+        return "Pilot" if centre.size and (centre < 128).mean() > 0.02 else ""
 
 
 def _engine_watch(monkeypatch) -> tuple[Engine, Device, _WatchState, queue.Queue]:
@@ -222,6 +227,93 @@ def test_engine_detecta_reentrada_tras_quedarse_vacio(monkeypatch) -> None:
     assert alert.added == ["Pilot"]
 
 
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("18 [LASD]Korinfec km [Succubus]", "[LASD]Korinfec"),
+        ("Иван Петров", "Иван Петров"),
+        ("[RU]Соколов", "[RU]Соколов"),
+        ("玩家名字", "玩家名字"),
+        ("[TICKER] Name", "[TICKER]Name"),
+        ("[LHDY 推盾工具", "[LHDY]推盾工具"),
+    ],
+)
+def test_normalize_conserva_ruso_y_chino(raw: str, expected: str) -> None:
+    assert normalize(raw) == expected
+
+
+def test_plausible_acepta_nombres_cortos_cjk() -> None:
+    assert is_plausible("玩家")
+    assert is_plausible("Иван")
+    assert not is_plausible("ab")
+
+
+def test_ocr_prefiere_latin_cuando_el_ruso_es_ruido() -> None:
+    results = [
+        OcrResult("01UTNUOOSJOVKPI", 15, "eng"),
+        OcrResult("ОТИТМО05ЗОМКР", 10, "rus"),
+        OcrResult("0DLUTNU00SJOVKPI", 15, "chi_sim+chi_tra"),
+    ]
+    assert best_result(results).text == "01UTNUOOSJOVKPI"
+
+
+def test_ocr_prefiere_ruso_cuando_hay_cirilico_real() -> None:
+    results = [
+        OcrResult("MBaH MeTpos", 34, "eng"),
+        OcrResult("Иван Петров", 96, "rus"),
+        OcrResult("MBaH MeTpoe", 65, "chi_sim+chi_tra"),
+    ]
+    assert best_result(results).text == "Иван Петров"
+
+
+def test_ocr_prefiere_chino_cuando_hay_cjk() -> None:
+    results = [
+        OcrResult("[CHOY]EIR", 51, "eng"),
+        OcrResult("[CHDOY]推盾工具", 40, "chi_sim+chi_tra"),
+    ]
+    assert best_result(results).text == "[CHDOY]推盾工具"
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("Jita 0.9", "Jita"),
+        ("Jita0.9", "Jita"),
+        ("Jita 09", "Jita"),
+        ("Sistema Jita 0.9", "Jita"),
+        ("System: Jita 0.5", "Jita"),
+        ("Jita -0.2 Kimotoro", "Jita"),
+        ("Jita\nKimotoro < The Forge", "Jita"),
+        ("玩家 0.9", "玩家"),
+        ("0.9", ""),
+        ("", ""),
+    ],
+)
+def test_parse_system_extrae_el_nombre(raw: str, expected: str) -> None:
+    assert system_module.parse_system(raw) == expected
+
+
+def test_crop_text_devuelve_texto_oscuro_sobre_blanco() -> None:
+    frame = np.zeros((540, 960, 3), np.uint8)
+    frame[:] = (20, 20, 24)
+    frame[58:70, 805:850] = 255
+
+    image = crop_text(frame, (800, 54, 900, 92), scale=4)
+
+    assert image.ndim == 2
+    assert image[0, 0] == 255  # white padding
+    assert (image < 128).any()  # black text strokes
+
+
+def test_crop_text_de_una_fila_vacia_no_inventa_tinta() -> None:
+    frame = np.zeros((540, 960, 3), np.uint8)
+
+    image = crop_text(frame, (800, 54, 900, 92), scale=4)
+
+    assert image.size
+    assert (image < 128).mean() < 0.01
+
+
 def test_config_ida_y_vuelta(tmp_path) -> None:
     settings = Settings(
         devices=[
@@ -229,6 +321,8 @@ def test_config_ida_y_vuelta(tmp_path) -> None:
                 name="Jita",
                 serial="127.0.0.1:5585",
                 watches=[Watch(name="ships", x=(793, 914), y=54, pitch=51.6, rows=6, row_height=38)],
+                system="Jita",
+                system_zone=(120, 20, 260, 52),
             )
         ]
     )
@@ -242,9 +336,14 @@ def test_config_ida_y_vuelta(tmp_path) -> None:
     assert watch.x == (793, 914)
     assert watch.pitch == 51.6
     assert watch.rows == 6
+    assert loaded.devices[0].system == "Jita"
+    assert loaded.devices[0].system_zone == (120, 20, 260, 52)
+    assert loaded.devices[0].label == "Jita"
 
     text = path.read_text(encoding="utf-8")
     assert 'name = "Jita"' in text
+    assert 'system = "Jita"' in text
+    assert "system_zone = [120, 20, 260, 52]" in text
     assert "[[device.watch]]" in text
 
 

@@ -1,79 +1,219 @@
-"""In-process OCR with a bounded pool and per-row signature cache."""
+"""In-process OCR with a bounded pool, multiple scripts and a per-row cache.
+
+Pilot names in EVE Echoes can be latin, cyrillic or CJK. Each script is
+recognized with its own model and the best candidate is kept: a combined
+``eng+rus`` model tends to transliterate latin names into cyrillic, so the
+models are deliberately kept apart.
+"""
 
 from __future__ import annotations
 
 import re
 import threading
+import time
+import unicodedata
 from collections import OrderedDict
+from dataclasses import dataclass
 from pathlib import Path
 from queue import Queue
 
 import cv2
 import numpy as np
 
-_KEEP = re.compile(r"[^A-Za-z0-9 \[\]\(\)\-_.:]")
+# Each entry becomes a separate Tesseract model inside every worker.
+LANGS = ("eng", "rus", "chi_sim+chi_tra")
+# Low-confidence junk would otherwise stick to an unchanged row forever, but
+# retrying every frame is too expensive: keep it for a few seconds only.
+MIN_CACHE_CONF = 30
+LOW_CONF_TTL = 3.0
+
+_KEEP = re.compile(r"[^\w \[\]\(\)\-_.:']", re.UNICODE)
 _SPACES = re.compile(r"\s+")
+_DISTANCE = re.compile(r"^\d+(?:[.,]\d+)?(?:km|m)?$", re.IGNORECASE)
+_SHIP = re.compile(r"\s+km\s+\[.+\]\s*$", re.IGNORECASE)
+_CYRILLIC = re.compile(r"[\u0400-\u04FF]")
+# Cyrillic letters with no latin lookalike: strong evidence of a real name.
+_CYRILLIC_STRONG = re.compile(
+    r"[\u0411\u0413\u0414\u0416\u0417\u0418\u0419\u041b\u041f\u0423\u0424\u0426"
+    r"\u0427\u0428\u0429\u042a\u042b\u042c\u042d\u042e\u042f"
+    r"\u0451\u0431\u0433\u0434\u0436\u0437\u0438\u0439\u043b\u043f\u0443\u0444"
+    r"\u0446\u0447\u0448\u0449\u044a\u044b\u044c\u044d\u044e\u044f]"
+)
+_CJK = re.compile(r"[\u3400-\u4DBF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF]")
+_LATIN = re.compile(r"[A-Za-z\u00C0-\u024F]")
 
 
 def normalize(text: str) -> str:
+    """Clean OCR noise while keeping every alphabet (latin, cyrillic, CJK)."""
+    text = unicodedata.normalize("NFC", text)
+    # a row may still return the name and the ship type on separate lines
+    text = next((line for line in text.splitlines() if line.strip()), "")
     text = _KEEP.sub(" ", text)
     text = _SPACES.sub(" ", text).strip()
+
+    # when the crop caught both lines: "18 Name km [Ship]"
+    text = _SHIP.sub("", text)
     tokens = text.split()
 
     # edge noise: stray characters and distance numbers at the start
-    while tokens and (len(tokens[0]) == 1 or tokens[0].isdigit()) and len(tokens) > 1:
+    while tokens and (len(tokens[0]) == 1 or _DISTANCE.match(tokens[0])) and len(tokens) > 1:
         tokens.pop(0)
     while tokens and len(tokens[-1]) == 1 and not tokens[-1].isdigit():
         tokens.pop()
-    return " ".join(tokens)
+
+    text = " ".join(tokens)
+    # "[TICKER] Name" -> "[TICKER]Name"
+    text = re.sub(r"\]\s+", "]", text)
+    # a closing bracket is easily lost in front of CJK text: "[LHDY 工具"
+    text = re.sub(r"^\[([A-Za-z0-9]{2,8})\s+(?=\S)", r"[\1]", text)
+    return text.strip()
+
+
+def is_plausible(text: str) -> bool:
+    """Reject OCR noise, but accept short CJK names (two characters are enough)."""
+    return any(len(token) >= 4 or _CJK.search(token) for token in text.split())
+
+
+def _has_cjk(text: str) -> bool:
+    return bool(_CJK.search(text))
+
+
+def _has_cyrillic(text: str) -> bool:
+    return bool(_CYRILLIC.search(text))
+
+
+def _has_strong_cyrillic(text: str) -> bool:
+    return bool(_CYRILLIC_STRONG.search(text))
+
+
+def _has_latin(text: str) -> bool:
+    return bool(_LATIN.search(text))
+
+
+@dataclass(slots=True)
+class OcrResult:
+    text: str
+    confidence: int
+    lang: str
+
+
+def _score(result: OcrResult) -> float:
+    """Prefer the model whose script actually appears in the result."""
+    text = result.text
+    if not text:
+        return -1.0
+
+    score = float(result.confidence)
+    if _has_cjk(text):
+        score += 25.0 if result.lang.startswith("chi") else -25.0
+    if _has_strong_cyrillic(text):
+        # a small bonus is enough: an overly large one turns latin names with
+        # lookalike glyphs ("01UTNUOOS...") into cyrillic garbage
+        score += 8.0 if result.lang == "rus" else -4.0
+    elif _has_cyrillic(text) and result.lang == "rus":
+        score += 4.0
+    if result.lang == "eng" and _has_latin(text):
+        score += 4.0
+    if result.lang == "rus" and not _has_cyrillic(text):
+        score -= 12.0
+    if result.lang.startswith("chi") and not _has_cjk(text):
+        score -= 12.0
+    return score
+
+
+def best_result(results: list[OcrResult]) -> OcrResult:
+    return max(results, key=_score)
+
+
+class _Worker:
+    """One Tesseract API per script; a worker is used by one thread at a time."""
+
+    def __init__(self, tessdata: Path, langs: tuple[str, ...]) -> None:
+        from tesserocr import OEM, PSM, PyTessBaseAPI
+
+        self.apis = {}
+        for lang in langs:
+            api = PyTessBaseAPI(
+                path=str(tessdata), psm=PSM.SINGLE_BLOCK, oem=OEM.LSTM_ONLY, lang=lang
+            )
+            api.SetVariable("user_defined_dpi", "300")
+            api.SetVariable("preserve_interword_spaces", "1")
+            self.apis[lang] = api
 
 
 class Ocr:
-    """Reuse Tesseract instances (not thread-safe) through a pool."""
+    """Reuse Tesseract workers (not thread-safe) through a pool."""
 
-    def __init__(self, tessdata: Path, workers: int = 2) -> None:
-        # lazy import: lets the rest of the package run without Tesseract
-        from tesserocr import OEM, PSM, PyTessBaseAPI
-
-        self._pool: Queue = Queue()
+    def __init__(
+        self,
+        tessdata: Path,
+        workers: int = 2,
+        langs: tuple[str, ...] = LANGS,
+    ) -> None:
+        self._langs = langs
+        self._pool: Queue[_Worker] = Queue()
         for _ in range(max(1, workers)):
-            self._pool.put(
-                PyTessBaseAPI(path=str(tessdata), psm=PSM.SINGLE_BLOCK, oem=OEM.LSTM_ONLY, lang="eng")
-            )
-        self._cache: OrderedDict[str, str] = OrderedDict()
+            self._pool.put(_Worker(tessdata, langs))
+        self._cache: OrderedDict[str, tuple[str, float]] = OrderedDict()
         self._cache_max = 2000
         self._lock = threading.Lock()
         self.hits = 0
         self.misses = 0
 
-    def text(self, gray_row: np.ndarray, key: str) -> str:
-        if gray_row.size == 0:
+    def text(self, image: np.ndarray, key: str) -> str:
+        if image.size == 0:
             return ""
 
+        now = time.monotonic()
         with self._lock:
             cached = self._cache.get(key)
             if cached is not None:
-                self._cache.move_to_end(key)
-                self.hits += 1
-                return cached
+                text, expires = cached
+                if not expires or now < expires:
+                    self._cache.move_to_end(key)
+                    self.hits += 1
+                    return text
+                del self._cache[key]
 
-        api = self._pool.get()
+        worker = self._pool.get()
         try:
-            rgb = cv2.cvtColor(gray_row, cv2.COLOR_GRAY2RGB)
-            api.SetImageBytes(rgb.tobytes(), rgb.shape[1], rgb.shape[0], 3, rgb.shape[1] * 3)
-            raw = api.GetUTF8Text()
-            api.Clear()
+            results = [self._read(worker, lang, image) for lang in self._langs]
         finally:
-            self._pool.put(api)
+            self._pool.put(worker)
 
-        result = normalize(raw)
+        result = best_result(results)
         with self._lock:
             self.misses += 1
-            self._cache[key] = result
+            # empty rows and confident readings stay cached; noisy readings are
+            # retried after a short delay so a bad frame does not stick
+            if not result.text or result.confidence >= MIN_CACHE_CONF:
+                expires = 0.0
+            else:
+                expires = now + LOW_CONF_TTL
+            self._cache[key] = (result.text, expires)
             if len(self._cache) > self._cache_max:
                 self._cache.popitem(last=False)
-        return result
+        return result.text
+
+    @staticmethod
+    def _read(worker: _Worker, lang: str, image: np.ndarray) -> OcrResult:
+        api = worker.apis[lang]
+        rgb = cv2.cvtColor(image, cv2.COLOR_GRAY2RGB)
+        api.SetImageBytes(rgb.tobytes(), rgb.shape[1], rgb.shape[0], 3, rgb.shape[1] * 3)
+        raw = api.GetUTF8Text()
+        confidence = int(api.MeanTextConf())
+        api.Clear()
+        return OcrResult(normalize(raw), confidence, lang)
 
     def stats(self) -> tuple[int, int]:
         with self._lock:
             return self.hits, self.misses
+
+    def close(self) -> None:
+        while not self._pool.empty():
+            worker = self._pool.get_nowait()
+            for api in worker.apis.values():
+                try:
+                    api.End()
+                except Exception:  # noqa: BLE001 - best effort during shutdown
+                    pass
