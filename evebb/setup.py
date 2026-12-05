@@ -675,7 +675,7 @@ class CalibrationDialog(tk.Toplevel):
         # "NO SEARCH RESULTS" placeholder, not a real row: estimate the grid.
         if (
             calibration is not None
-            and calibration.watch.rows == 1
+            and calibration.watch.rows <= 2
             and (fy2 - fy1) > calibration.watch.pitch * 2.5
         ):
             calibration = self._estimated()

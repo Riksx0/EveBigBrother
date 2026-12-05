@@ -160,6 +160,13 @@ def test_engine_descarta_el_placeholder_de_lista_vacia() -> None:
     assert not engine_module._is_placeholder("Pilot Name")
 
 
+def test_engine_descarta_la_cabecera_del_panel() -> None:
+    assert engine_module._is_placeholder("naves")
+    assert engine_module._is_placeholder("NAVES")
+    assert engine_module._is_placeholder("ships")
+    assert not engine_module._is_placeholder("Naves Pilot")
+
+
 class _FakeOcr:
     def text(self, gray_row: np.ndarray, key: str) -> str:
         return "Pilot" if (gray_row > 200).any() else ""

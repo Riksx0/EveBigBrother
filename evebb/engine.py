@@ -32,10 +32,13 @@ _PLACEHOLDER_MARKERS = (
     "SIN RESULTADOS",
 )
 
+# Column headers that the OCR may pick up when they fall inside the zone.
+_HEADERS = {"NAVES", "SHIPS", "PILOTS", "PILOTOS", "JUGADORES", "PLAYERS"}
+
 
 def _is_placeholder(text: str) -> bool:
     compact = " ".join(text.upper().split())
-    return any(marker in compact for marker in _PLACEHOLDER_MARKERS)
+    return compact in _HEADERS or any(marker in compact for marker in _PLACEHOLDER_MARKERS)
 
 
 @dataclass(slots=True)
