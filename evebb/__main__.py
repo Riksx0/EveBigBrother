@@ -127,7 +127,10 @@ def main(argv: list[str] | None = None) -> int:
 
     tessdata = paths.tessdata_dir()
     if not (tessdata / "eng.traineddata").exists():
-        message = f"missing {tessdata / 'eng.traineddata'} (download eng.traineddata from tessdata_fast)"
+        message = (
+            f"missing {tessdata / 'eng.traineddata'} "
+            "(download eng/rus/chi_sim/chi_tra from tessdata_best)"
+        )
         log.error(message)
         if not args.headless:
             _gui_fatal(message)
