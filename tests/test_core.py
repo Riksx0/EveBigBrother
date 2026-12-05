@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import queue
+import threading
 import zipfile
 
 import numpy as np
 import pytest
 
 from evebb import config, probe, updater
+from evebb import engine as engine_module
 from evebb.config import Device, Settings, Watch, load_tokens
+from evebb.engine import Engine, _WatchState
 from evebb.ocr import normalize
 from evebb.vision import is_changed, signature
 
@@ -67,6 +71,13 @@ def _panel(rows: int = 6, pitch: int = 52, top: int = 54) -> np.ndarray:
     return frame
 
 
+def _filled_row() -> np.ndarray:
+    """A solid block strong enough to always pass the signature threshold."""
+    frame = np.zeros((540, 960, 3), np.uint8)
+    frame[54:92, 800:900] = 255
+    return frame
+
+
 def test_calibrate_deduce_la_rejilla() -> None:
     frame = _panel()
     calibration = probe.calibrate(frame, (700, 30, 940, 400))
@@ -119,6 +130,89 @@ def test_calibrate_recorta_a_una_sola_fila() -> None:
     assert calibration is not None
     assert calibration.watch.rows == 1
     assert calibration.watch.pitch > 0
+
+
+def test_estimate_sin_texto_usa_la_resolucion() -> None:
+    frame = np.zeros((540, 960, 3), np.uint8)
+    calibration = probe.estimate(frame, (700, 30, 940, 380))
+
+    assert calibration is not None
+    assert calibration.estimated
+    assert calibration.bands == []
+    assert calibration.watch.pitch == pytest.approx(52.0, abs=0.1)
+    assert calibration.watch.rows == 7  # ceil(350 / 52): every slot starts inside the box
+    assert calibration.watch.x == (700, 940)
+
+
+def test_estimate_reutiliza_un_pitch_conocido() -> None:
+    frame = np.zeros((540, 960, 3), np.uint8)
+    calibration = probe.estimate(frame, (700, 30, 940, 380), pitch=40)
+
+    assert calibration is not None
+    assert calibration.watch.pitch == 40.0
+    assert calibration.watch.rows == 9  # ceil(350 / 40)
+
+
+def test_engine_descarta_el_placeholder_de_lista_vacia() -> None:
+    assert engine_module._is_placeholder("NO SEARCH RESULTS")
+    assert engine_module._is_placeholder("no search results")
+    assert engine_module._is_placeholder("SIN RESULTADOS")
+    assert not engine_module._is_placeholder("Pilot Name")
+
+
+class _FakeOcr:
+    def text(self, gray_row: np.ndarray, key: str) -> str:
+        return "Pilot" if (gray_row > 200).any() else ""
+
+
+def _engine_watch(monkeypatch) -> tuple[Engine, Device, _WatchState, queue.Queue]:
+    monkeypatch.setattr(engine_module, "EMPTY_GRACE", 0.0)
+    monkeypatch.setattr(engine_module, "STABLE_SECONDS", 0.0)
+
+    watch = Watch(name="ships", x=(800, 900), y=54, pitch=52, rows=1, row_height=38)
+    device = Device(name="Jita", serial="x", watches=[watch])
+    alerts: queue.Queue = queue.Queue()
+    engine = engine_module.Engine(
+        Settings(devices=[device]), _FakeOcr(), alerts, threading.Event()
+    )
+    return engine, device, engine_module._WatchState(watch), alerts
+
+
+def test_engine_detecta_la_primera_nave_tras_arrancar_vacio(monkeypatch) -> None:
+    engine, device, state, alerts = _engine_watch(monkeypatch)
+
+    empty = np.zeros((540, 960, 3), np.uint8)
+    engine._process_watch(device, empty, state)
+    assert state.initialized
+    assert state.confirmed == []
+
+    frame = _filled_row()
+    engine._process_watch(device, frame, state)
+    engine._process_watch(device, frame, state)
+
+    alert = alerts.get_nowait()
+    assert alert.added == ["Pilot"]
+    assert alert.removed == []
+
+
+def test_engine_detecta_reentrada_tras_quedarse_vacio(monkeypatch) -> None:
+    engine, device, state, alerts = _engine_watch(monkeypatch)
+
+    frame = _filled_row()
+    engine._process_watch(device, frame, state)
+    assert state.confirmed == ["Pilot"]
+    assert alerts.empty()
+
+    empty = np.zeros((540, 960, 3), np.uint8)
+    engine._process_watch(device, empty, state)
+    engine._process_watch(device, empty, state)
+    assert state.confirmed == []
+    assert alerts.empty()
+
+    engine._process_watch(device, frame, state)
+    engine._process_watch(device, frame, state)
+    alert = alerts.get_nowait()
+    assert alert.added == ["Pilot"]
 
 
 def test_config_ida_y_vuelta(tmp_path) -> None:

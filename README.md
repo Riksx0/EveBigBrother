@@ -114,7 +114,9 @@ python -m evebb
 2. Press **Calibrate** on each emulator: you will see its screen and only need to **draw a
    box** around the list of names (including empty slots). The program infers the row pitch,
    trims icons and distances, and shows the rows it will watch. You can also **copy the zone**
-   from another calibrated emulator.
+   from another calibrated emulator. If the list is empty, press **Empty list** after
+   drawing: the grid is estimated from the box and you can adjust `pitch` and `rows` before
+   saving.
 3. Paste your **Discord webhook** and press **Test** if you want to check it.
 4. **START CAMERAS**.
 
@@ -195,6 +197,17 @@ click-through: the game still receives the mouse.
 From the app: **Calibrate** → draw a box over the list of names. The program detects the text
 bands, computes the row pitch, discards headers and partial rows, trims icons and distances,
 and shows you the result before saving. You do not type a resolution or coordinates.
+
+You do not need ships in the panel to calibrate. If no text is found (or only the
+`naves` header / `NO SEARCH RESULTS` placeholder), press **Empty list**: the grid is estimated
+from the box height using a pitch scaled to the framebuffer (52 px at 960x540), and the dialog
+lets you fine-tune `pitch` and `rows` with a live preview. The same estimated mode is used
+automatically when the drawn box has no text.
+
+When the cameras start with an empty list, the watch waits about a second, then accepts the
+empty state as the baseline. The first ship that appears is reported as **added**, so no alert
+is lost. If the whole list empties later, the baseline is reset and the next ship is reported
+again.
 
 If you change resolution or the game UI moves, recalibrate. To debug by hand you can record
 samples with:

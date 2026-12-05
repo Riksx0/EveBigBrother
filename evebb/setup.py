@@ -490,6 +490,7 @@ class CalibrationDialog(tk.Toplevel):
         self.scale = 1.0
         self._drag_start: tuple[float, float] | None = None
         self._drag_id: int | None = None
+        self._rect: tuple[int, int, int, int] | None = None
 
         self.title(f"Calibrate · {device.name}")
         self.configure(bg=BG)
@@ -539,8 +540,44 @@ class CalibrationDialog(tk.Toplevel):
         self.copy_box.bind("<<ComboboxSelected>>", self._copy_zone)
         self._fill_copy_list()
 
+        tune = tk.Frame(body, bg=BG)
+        tune.pack(fill="x", pady=(6, 0))
+        tk.Label(tune, text="pitch", fg=MUTED, bg=BG, font=(FONT, 8)).pack(side="left")
+        self.pitch_var = tk.StringVar(value="")
+        self.pitch_box = ttk.Spinbox(
+            tune,
+            from_=20,
+            to=220,
+            increment=1,
+            width=6,
+            textvariable=self.pitch_var,
+            command=self._tune,
+        )
+        self.pitch_box.pack(side="left", padx=(4, 12))
+        self.pitch_box.bind("<Return>", self._tune)
+        self.pitch_box.bind("<FocusOut>", self._tune)
+        tk.Label(tune, text="rows", fg=MUTED, bg=BG, font=(FONT, 8)).pack(side="left")
+        self.rows_var = tk.StringVar(value="")
+        self.rows_box = ttk.Spinbox(
+            tune,
+            from_=1,
+            to=24,
+            increment=1,
+            width=4,
+            textvariable=self.rows_var,
+            command=self._tune,
+        )
+        self.rows_box.pack(side="left", padx=4)
+        self.rows_box.bind("<Return>", self._tune)
+        self.rows_box.bind("<FocusOut>", self._tune)
+        self.pitch_box.configure(state="disabled")
+        self.rows_box.configure(state="disabled")
+
         actions = tk.Frame(body, bg=BG)
         actions.pack(fill="x", pady=(10, 0))
+        self.empty_button = button(actions, "Empty list", self._estimate, fg=ACCENT)
+        self.empty_button.configure(state="disabled")
+        self.empty_button.pack(side="left")
         button(actions, "Cancel", self.destroy).pack(side="right")
         self.save_button = button(actions, "Use this zone", self._save, fg=OK)
         self.save_button.configure(state="disabled")
@@ -579,10 +616,19 @@ class CalibrationDialog(tk.Toplevel):
         self.canvas.delete("all")
         self.canvas.create_image(0, 0, image=self.photo, anchor="nw")
         self.info.configure(
-            text=f"{width}x{height} · draw a box covering the name list (including empty slots)",
+            text=(
+                f"{width}x{height} · draw a box covering the name list (including empty slots).\n"
+                "No ships? Press “Empty list” after drawing to estimate the rows."
+            ),
             fg=MUTED,
         )
+        self._rect = None
         self.calibration = None
+        self.empty_button.configure(state="disabled")
+        self.pitch_var.set("")
+        self.rows_var.set("")
+        self.pitch_box.configure(state="disabled")
+        self.rows_box.configure(state="disabled")
         self.save_button.configure(state="disabled")
 
     # --------------------------------------------------------------- drawing
@@ -621,30 +667,28 @@ class CalibrationDialog(tk.Toplevel):
 
         fx1, fy1 = self._to_frame(left, top)
         fx2, fy2 = self._to_frame(right, bottom)
-        calibration = probe.calibrate(self.frame, (fx1, fy1, fx2, fy2))
-        if calibration is None:
-            self.info.configure(
-                text="no text detected in that box. Try surrounding just the names.", fg=ALERT
-            )
-            self.save_button.configure(state="disabled")
-            return
+        self._rect = (fx1, fy1, fx2, fy2)
+        self.empty_button.configure(state="normal")
 
-        self.calibration = calibration
-        self._draw_calibration()
-        watch = calibration.watch
-        extra = ""
-        colour = OK
-        if watch.rows > 10 or watch.pitch < 30:
-            extra = "  ·  check the box: it seems to include other areas"
-            colour = ALERT
-        self.info.configure(
-            text=(
-                f"✓ {watch.rows} rows · pitch {watch.pitch:g} px · "
-                f"x {watch.x[0]}..{watch.x[1]} · y {watch.y}{extra}"
-            ),
-            fg=colour,
-        )
-        self.save_button.configure(state="normal")
+        calibration = probe.calibrate(self.frame, self._rect)
+        # A tall box with a single band is usually the header or the
+        # "NO SEARCH RESULTS" placeholder, not a real row: estimate the grid.
+        if (
+            calibration is not None
+            and calibration.watch.rows == 1
+            and (fy2 - fy1) > calibration.watch.pitch * 2.5
+        ):
+            calibration = self._estimated()
+        if calibration is None:
+            calibration = self._estimated()
+            if calibration is None:
+                self.info.configure(
+                    text="that box is too small; drag it over the name list", fg=ALERT
+                )
+                self.save_button.configure(state="disabled")
+                return
+
+        self._set_calibration(calibration)
 
     def _draw_calibration(self) -> None:
         if self.calibration is None:
@@ -672,6 +716,87 @@ class CalibrationDialog(tk.Toplevel):
             tags="grid",
         )
 
+    def _set_calibration(self, calibration: probe.Calibration) -> None:
+        self.calibration = calibration
+        watch = calibration.watch
+        self.pitch_var.set(f"{watch.pitch:g}")
+        self.rows_var.set(str(watch.rows))
+        self.pitch_box.configure(state="normal")
+        self.rows_box.configure(state="normal")
+        self._draw_calibration()
+        self._update_info()
+        self.save_button.configure(state="normal")
+
+    def _update_info(self) -> None:
+        if self.calibration is None:
+            return
+        watch = self.calibration.watch
+        extra = ""
+        colour = OK
+        if self.calibration.estimated:
+            extra = "  ·  estimated grid (empty list): adjust pitch/rows if needed"
+            colour = ALERT
+        elif (
+            watch.rows == 1
+            and self._rect is not None
+            and (self._rect[3] - self._rect[1]) > watch.pitch * 2.5
+        ):
+            extra = "  ·  only one row found; if the list is empty press “Empty list”"
+            colour = ALERT
+        elif watch.rows > 10 or watch.pitch < 30:
+            extra = "  ·  check the box: it seems to include other areas"
+            colour = ALERT
+        self.info.configure(
+            text=(
+                f"✓ {watch.rows} rows · pitch {watch.pitch:g} px · "
+                f"x {watch.x[0]}..{watch.x[1]} · y {watch.y}{extra}"
+            ),
+            fg=colour,
+        )
+
+    def _tune(self, _event=None) -> None:
+        if self.calibration is None:
+            return
+        try:
+            pitch = float(self.pitch_var.get().replace(",", "."))
+            rows = int(self.rows_var.get())
+        except ValueError:
+            return
+        pitch = max(20.0, min(220.0, pitch))
+        rows = max(1, min(24, rows))
+        watch = replace(
+            self.calibration.watch,
+            pitch=round(pitch, 1),
+            rows=rows,
+            row_height=probe.row_height_for(pitch),
+        )
+        self.calibration = replace(self.calibration, watch=watch)
+        self.pitch_var.set(f"{watch.pitch:g}")
+        self.rows_var.set(str(watch.rows))
+        self._draw_calibration()
+        self._update_info()
+
+    def _default_pitch(self) -> float | None:
+        watch = next((w for w in self.device.watches if w.name == "ships"), None)
+        if watch is None and self.device.watches:
+            watch = self.device.watches[0]
+        return watch.pitch if watch is not None else None
+
+    def _estimated(self) -> probe.Calibration | None:
+        if self.frame is None or self._rect is None:
+            return None
+        return probe.estimate(self.frame, self._rect, pitch=self._default_pitch())
+
+    def _estimate(self) -> None:
+        if self._rect is None:
+            self.info.configure(text="draw a box around the list first", fg=ALERT)
+            return
+        calibration = self._estimated()
+        if calibration is None:
+            self.info.configure(text="that box is too small; drag it over the name list", fg=ALERT)
+            return
+        self._set_calibration(calibration)
+
     # ------------------------------------------------------------------ save
 
     def _copy_zone(self, _event=None) -> None:
@@ -690,8 +815,8 @@ class CalibrationDialog(tk.Toplevel):
                 )
                 return
 
-        self.calibration = probe.Calibration(watch=watch, bands=[])
-        self.save_button.configure(state="normal")
+        self._rect = None
+        self._set_calibration(probe.Calibration(watch=watch, bands=[]))
         self.info.configure(text=f"zone copied from “{name}” ({watch.rows} rows). Press “Use this zone”.", fg=OK)
 
     def _apply(self, watch: Watch) -> None:

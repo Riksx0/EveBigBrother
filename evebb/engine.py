@@ -19,6 +19,24 @@ from .ocr import Ocr
 
 log = logging.getLogger(__name__)
 
+# An empty list is a valid state, but wait a moment for OCR to settle before
+# accepting it as the initial state.
+EMPTY_GRACE = 1.0
+STABLE_SECONDS = 0.25
+
+# Text drawn by the game when the panel has no results. It is not a pilot.
+_PLACEHOLDER_MARKERS = (
+    "NO SEARCH RESULTS",
+    "NO SEARCH",
+    "SEARCH RESULTS",
+    "SIN RESULTADOS",
+)
+
+
+def _is_placeholder(text: str) -> bool:
+    compact = " ".join(text.upper().split())
+    return any(marker in compact for marker in _PLACEHOLDER_MARKERS)
+
 
 @dataclass(slots=True)
 class DeviceState:
@@ -42,7 +60,16 @@ def _plausible(text: str) -> bool:
 
 
 class _WatchState:
-    __slots__ = ("watch", "sigs", "texts", "confirmed", "pending", "pending_at", "initialized")
+    __slots__ = (
+        "watch",
+        "sigs",
+        "texts",
+        "confirmed",
+        "pending",
+        "pending_at",
+        "initialized",
+        "started_at",
+    )
 
     def __init__(self, watch: Watch) -> None:
         self.watch = watch
@@ -52,6 +79,7 @@ class _WatchState:
         self.pending: list[str] | None = None
         self.pending_at = 0.0
         self.initialized = False
+        self.started_at = time.monotonic()
 
 
 class Engine:
@@ -176,7 +204,11 @@ class Engine:
                 captures=captures,
                 errors=capturer.failures,
                 fps=round(fps, 2),
-                rows=[text for text in watches[0].texts if _plausible(text)] if watches else [],
+                rows=[
+                    text for text in watches[0].texts if _plausible(text) and not _is_placeholder(text)
+                ]
+                if watches
+                else [],
                 frame_size=(frame.shape[1], frame.shape[0]),
             )
 
@@ -208,7 +240,10 @@ class Engine:
                 changed_rows.append(index)
             ws.sigs[index] = sig
 
-        if not changed_rows:
+        # Stable frames still need to confirm a pending change (and to let an
+        # empty list initialize after the grace period). Only go idle when
+        # there is nothing pending and the watch is already initialized.
+        if not changed_rows and ws.pending is None and ws.initialized:
             return False
 
         for index in changed_rows:
@@ -220,28 +255,54 @@ class Engine:
             else:
                 ws.texts[index] = ""
 
-        current = [text for text in ws.texts if _plausible(text)]
-        if not current:
-            return True
+        now = time.monotonic()
+        current = [
+            text for text in ws.texts if _plausible(text) and not _is_placeholder(text)
+        ]
 
         if not ws.initialized:
-            ws.confirmed = current
+            if current:
+                ws.confirmed = current
+                ws.initialized = True
+                log.info("[%s/%s] initial state: %d row(s)", device.name, watch.name, len(current))
+                return True
+            # Starting with an empty list must still set the baseline: otherwise
+            # the first ship that appears is mistaken for the initial state.
+            if now - ws.started_at < EMPTY_GRACE:
+                return True
+            ws.confirmed = []
             ws.initialized = True
-            log.info("[%s/%s] initial state: %d row(s)", device.name, watch.name, len(current))
+            log.info("[%s/%s] initial state: empty, waiting for ships", device.name, watch.name)
+            return True
+
+        if not current:
+            # All slots are empty. Confirm it, then reset the baseline so the
+            # next ship (including a returning one) is reported as new.
+            if not ws.confirmed:
+                ws.pending = None
+                return False
+            if ws.pending != []:
+                ws.pending = []
+                ws.pending_at = now
+                return True
+            if now - ws.pending_at < STABLE_SECONDS:
+                return True
+            ws.confirmed = []
+            ws.pending = None
+            log.info("[%s/%s] list is now empty", device.name, watch.name)
             return True
 
         if current == ws.confirmed:
             ws.pending = None
             return True
 
-        now = time.monotonic()
         if ws.pending != current:
             ws.pending = current
             ws.pending_at = now
             return True
 
         # confirmed after a few milliseconds of stability
-        if now - ws.pending_at < 0.25:
+        if now - ws.pending_at < STABLE_SECONDS:
             return True
 
         added = [text for text in current if text not in ws.confirmed]

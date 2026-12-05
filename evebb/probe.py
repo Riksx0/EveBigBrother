@@ -7,6 +7,7 @@ typing numbers by hand or assuming a specific resolution.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -14,12 +15,22 @@ import numpy as np
 from . import vision
 from .config import Watch
 
+DEFAULT_PITCH = 52.0
+DEFAULT_FRAME_HEIGHT = 540.0
+
 
 @dataclass(slots=True)
 class Calibration:
     watch: Watch
     bands: list[tuple[int, int]]  # text bands in absolute coordinates
     used: bool = True
+    estimated: bool = False  # grid inferred without text (empty list)
+
+
+def row_height_for(pitch: float) -> int:
+    """Height of the OCR crop for a row, covering name + ship type."""
+    rounded = int(round(pitch))
+    return max(12, min(rounded - 14, rounded - 2))
 
 
 def find_bands(
@@ -235,19 +246,61 @@ def calibrate(
 
     # the OCR crop must cover name + ship type (second line in color, which
     # the mask does not see), without spilling into the next row
-    row_height = int(round(pitch)) - 14
-    row_height = max(12, min(row_height, int(round(pitch)) - 2))
-
     watch = Watch(
         name=name,
         x=(x1, x2),
         y=int(round(y)),
         pitch=round(pitch, 1),
         rows=rows,
-        row_height=row_height,
+        row_height=row_height_for(pitch),
         ocr=ocr,
     )
     return Calibration(watch=watch, bands=bands)
+
+
+def estimate(
+    frame: np.ndarray,
+    rect: tuple[int, int, int, int],
+    *,
+    name: str = "ships",
+    ocr: bool = True,
+    pitch: float | None = None,
+) -> Calibration | None:
+    """Estimate a row grid from the rectangle when the list has no text.
+
+    The user draws the box around the list slots (including empty ones). The
+    pitch falls back to the current watch's value, or to a default scaled with
+    the frame height, so an empty panel can be calibrated without waiting for
+    a ship to appear.
+    """
+    height, width = frame.shape[:2]
+    x1, y1, x2, y2 = rect
+    x1, x2 = sorted((max(0, min(x1, width)), max(0, min(x2, width))))
+    y1, y2 = sorted((max(0, min(y1, height)), max(0, min(y2, height))))
+    if x2 - x1 < 20 or y2 - y1 < 12:
+        return None
+
+    if pitch is None or pitch <= 0:
+        # measured on a 960x540 framebuffer; scale it with the actual frame
+        pitch = DEFAULT_PITCH * height / DEFAULT_FRAME_HEIGHT
+    pitch = max(20.0, min(220.0, float(pitch)))
+
+    # the box should cover the slots, so the first slot starts at its top edge;
+    # a small offset keeps the OCR crop away from the panel border
+    top = y1 + min(6.0, max(2.0, pitch * 0.08))
+    rows = max(1, math.ceil((y2 - y1) / pitch))
+    rows = min(rows, 24)
+
+    watch = Watch(
+        name=name,
+        x=(x1, x2),
+        y=int(round(top)),
+        pitch=round(pitch, 1),
+        rows=rows,
+        row_height=row_height_for(pitch),
+        ocr=ocr,
+    )
+    return Calibration(watch=watch, bands=[], estimated=True)
 
 
 def preview_boxes(watch: Watch, frame_height: int) -> list[tuple[int, int, int, int]]:
