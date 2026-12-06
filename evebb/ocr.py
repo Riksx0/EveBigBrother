@@ -41,6 +41,8 @@ _CYRILLIC_STRONG = re.compile(
 )
 _CJK = re.compile(r"[\u3400-\u4DBF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF]")
 _LATIN = re.compile(r"[A-Za-z\u00C0-\u024F]")
+# Latin corporation ticker at the start of a pilot name: [LASD]Name
+_TICKER = re.compile(r"^\[[A-Za-z0-9_.\-]{1,12}\]")
 
 
 def normalize(text: str) -> str:
@@ -95,6 +97,8 @@ class OcrResult:
     text: str
     confidence: int
     lang: str
+    # left edge of the name after the ticker, in the image passed to Tesseract
+    split_x: int | None = None
 
 
 def _score(result: OcrResult) -> float:
@@ -123,6 +127,44 @@ def _score(result: OcrResult) -> float:
 
 def best_result(results: list[OcrResult]) -> OcrResult:
     return max(results, key=_score)
+
+
+def best_ticker_result(results: list[OcrResult]) -> OcrResult | None:
+    """The most confident model that read a latin ``[TICKER]``."""
+    candidates = [result for result in results if _TICKER.match(result.text)]
+    return max(candidates, key=lambda result: result.confidence) if candidates else None
+
+
+def best_ticker(results: list[OcrResult]) -> str:
+    result = best_ticker_result(results)
+    return _TICKER.match(result.text).group(0) if result is not None else ""
+
+
+def name_split(api) -> int | None:
+    """Left edge of the word that follows a ``[TICKER]``, from TSV boxes."""
+    try:
+        tsv = api.GetTSVText(0)
+    except Exception:  # noqa: BLE001 - boxes are an optional refinement
+        return None
+
+    words: list[tuple[int, str]] = []
+    for line in tsv.splitlines()[1:]:
+        parts = line.split("\t")
+        if len(parts) < 12 or parts[0] != "5" or parts[4] != "1":
+            continue
+        text = parts[11].strip()
+        if not text:
+            continue
+        try:
+            words.append((int(parts[6]), text))
+        except ValueError:
+            continue
+
+    words.sort()
+    for (left, text), (right, _) in zip(words, words[1:], strict=False):
+        if text.endswith("]") and right > left + 4:
+            return right
+    return None
 
 
 class _Worker:
@@ -178,10 +220,10 @@ class Ocr:
         worker = self._pool.get()
         try:
             results = [self._read(worker, lang, image) for lang in self._langs]
+            result = self._refine_name(worker, image, results)
         finally:
             self._pool.put(worker)
 
-        result = best_result(results)
         with self._lock:
             self.misses += 1
             # empty rows and confident readings stay cached; noisy readings are
@@ -195,6 +237,53 @@ class Ocr:
                 self._cache.popitem(last=False)
         return result.text
 
+    def _refine_name(
+        self, worker: _Worker, image: np.ndarray, results: list[OcrResult]
+    ) -> OcrResult:
+        """Re-read only the name when the row starts with a ``[TICKER]``.
+
+        The latin models read the ticker well but transliterate cyrillic names
+        (``[RIK]Qumakpart``), while the russian model reads the name perfectly
+        but turns ``[RIK]`` into ``[НК]``. Reading both halves separately and
+        joining them gives ``[RIK]Димакрат``.
+        """
+        best = best_result(results)
+        # CJK models already read mixed ticker + chinese names; re-cropping
+        # there would cut a glyph and lose characters.
+        if _has_cjk(best.text):
+            return best
+        if not any(_has_strong_cyrillic(result.text) for result in results):
+            return best
+
+        ticker_result = best_ticker_result(results)
+        if ticker_result is None:
+            return best
+
+        split_x = ticker_result.split_x
+        if split_x is None:
+            splits = [result.split_x for result in results if result.split_x is not None]
+            if not splits:
+                return best
+            split_x = max(splits)
+        # the latin box is tight around the name; two pixels of margin keep
+        # the first cyrillic glyph intact
+        split_x -= 2
+        if split_x <= 8 or image.shape[1] - split_x < 20:
+            return best
+
+        name_image = np.ascontiguousarray(image[:, split_x:])
+        names = [self._read(worker, lang, name_image) for lang in self._langs]
+        name = best_result(names)
+        cleaned = name.text.lstrip(" ]")
+        if not cleaned:
+            return best
+
+        # only trust the separate name when it is at least as clear as the
+        # whole-row reading; otherwise keep the row as Tesseract returned it
+        if name.confidence < best.confidence - 5:
+            return best
+        return OcrResult(best_ticker(results) + cleaned, name.confidence, name.lang)
+
     @staticmethod
     def _read(worker: _Worker, lang: str, image: np.ndarray) -> OcrResult:
         api = worker.apis[lang]
@@ -202,8 +291,9 @@ class Ocr:
         api.SetImageBytes(rgb.tobytes(), rgb.shape[1], rgb.shape[0], 3, rgb.shape[1] * 3)
         raw = api.GetUTF8Text()
         confidence = int(api.MeanTextConf())
+        split_x = name_split(api) if "]" in raw else None
         api.Clear()
-        return OcrResult(normalize(raw), confidence, lang)
+        return OcrResult(normalize(raw), confidence, lang, split_x)
 
     def stats(self) -> tuple[int, int]:
         with self._lock:

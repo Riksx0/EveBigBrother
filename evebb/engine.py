@@ -11,8 +11,8 @@ from queue import Queue
 import cv2
 import numpy as np
 
-from . import probe, vision
 from . import system as system_module
+from . import vision
 from .capture import Capturer
 from .config import Device, Settings, Watch
 from .notify import Alert
@@ -29,6 +29,10 @@ STABLE_SECONDS = 0.25
 # seconds is enough and keeps the extra OCR cost low.
 SYSTEM_INTERVAL = 6.0
 
+# An empty slot has no bright neutral pixels. Skipping OCR for those rows saves
+# three Tesseract calls each and stops the model from inventing glyphs.
+TEXT_MIN_PIXELS = 8
+
 # Text drawn by the game when the panel has no results. It is not a pilot.
 _PLACEHOLDER_MARKERS = (
     "NO SEARCH RESULTS",
@@ -44,6 +48,11 @@ _HEADERS = {"NAVES", "SHIPS", "PILOTS", "PILOTOS", "JUGADORES", "PLAYERS"}
 def _is_placeholder(text: str) -> bool:
     compact = " ".join(text.upper().split())
     return compact in _HEADERS or any(marker in compact for marker in _PLACEHOLDER_MARKERS)
+
+
+def _row_has_text(row_mask: np.ndarray) -> bool:
+    """A row without neutral-bright pixels is an empty slot, not a name."""
+    return int(row_mask.sum()) // 255 >= TEXT_MIN_PIXELS
 
 
 @dataclass(slots=True)
@@ -267,13 +276,15 @@ class Engine:
             box = watch.row_box(index)
             sig = ws.sigs[index]
             key = vision.signature_bytes(sig) if sig is not None else str(index)
-            if watch.ocr:
-                # the row holds the name on the first line and the ship type on
-                # the second one: OCR only the first band
-                y0 = int(round(index * watch.pitch))
-                bands = probe.find_bands(mask[y0 : y0 + watch.row_height])
-                name_height = bands[0][1] + 3 if bands else int(watch.row_height * 0.62)
-                name_height = max(10, min(watch.row_height, name_height))
+            # the row holds the name on the first line and the ship type on
+            # the second one: OCR the top band only (with enough padding
+            # for descenders and antialiasing)
+            name_height = max(16, int(round(watch.row_height * 0.62)))
+            name_height = max(10, min(watch.row_height, name_height))
+            y0 = int(round(index * watch.pitch))
+            name_band = mask[y0 : y0 + name_height]
+            has_text = _row_has_text(name_band)
+            if watch.ocr and has_text:
                 name_box = (box[0], box[1], box[2], box[1] + name_height)
                 ws.texts[index] = self.ocr.text(
                     vision.crop_text(frame, name_box, scale=4), key

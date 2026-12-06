@@ -666,7 +666,7 @@ class CalibrationDialog(tk.Toplevel):
         if self.mode == "system":
             return (
                 "draw a box around the system label (for example “Jita 0.9”).\n"
-                "The detected system will name this emulator."
+                "Only the top line is read, so the constellation below is ignored."
             )
         return (
             "draw a box covering the name list (including empty slots).\n"

@@ -52,5 +52,7 @@ def read_system(frame: np.ndarray, rect: Rect, ocr: Ocr) -> str:
     x1, y1, x2, y2 = rect
     mask = vision.text_mask(frame[y1:y2, x1:x2])
     key = "system:" + vision.signature_bytes(vision.signature(mask))
-    image = vision.crop_text(frame, rect, scale=4)
+    image = vision.crop_hud_text(frame, rect, scale=4)
+    if image is None:
+        return ""
     return parse_system(ocr.text(image, key))

@@ -13,9 +13,9 @@ from evebb import config, probe, updater
 from evebb import engine as engine_module
 from evebb import system as system_module
 from evebb.config import Device, Settings, Watch, load_tokens
-from evebb.engine import Engine, _WatchState
-from evebb.ocr import OcrResult, best_result, is_plausible, normalize
-from evebb.vision import crop_text, is_changed, signature
+from evebb.engine import Engine, _row_has_text, _WatchState
+from evebb.ocr import OcrResult, best_result, best_ticker, is_plausible, normalize
+from evebb.vision import crop_hud_text, crop_text, is_changed, signature
 
 
 @pytest.mark.parametrize(
@@ -274,6 +274,24 @@ def test_ocr_prefiere_chino_cuando_hay_cjk() -> None:
     assert best_result(results).text == "[CHDOY]推盾工具"
 
 
+def test_best_ticker_ignora_el_ticker_cirilico() -> None:
+    results = [
+        OcrResult("[RIK]Qumakpart", 61, "eng"),
+        OcrResult("[НК] Димакрат", 23, "rus"),
+    ]
+    assert best_ticker(results) == "[RIK]"
+
+
+def test_crop_text_ignora_el_fondo_de_un_hueco_vacio() -> None:
+    frame = np.zeros((540, 960, 3), np.uint8)
+    frame[:] = (20, 20, 24)
+    frame[60:64, 800:900] = (60, 60, 68)  # panel line, still dark
+
+    image = crop_text(frame, (794, 53, 916, 77), scale=4)
+
+    assert (image < 128).mean() < 0.01
+
+
 @pytest.mark.parametrize(
     "raw,expected",
     [
@@ -312,6 +330,44 @@ def test_crop_text_de_una_fila_vacia_no_inventa_tinta() -> None:
 
     assert image.size
     assert (image < 128).mean() < 0.01
+
+
+def test_crop_hud_text_aisla_la_primera_linea_del_sistema() -> None:
+    frame = np.zeros((60, 240, 3), np.uint8)
+    frame[:] = (15, 15, 18)
+    # "Jita" in white, glyph by glyph
+    for left, right in ((20, 25), (29, 34), (38, 42), (46, 51)):
+        frame[10:21, left:right] = (245, 245, 245)
+    # green security status: saturated, so the text mask ignores it
+    frame[12:20, 60:78] = (40, 200, 40)
+    # constellation line right below the name
+    frame[32:42, 18:110] = (200, 200, 200)
+    # bright diagonal on the planet, far to the right
+    for offset in range(11):
+        frame[15 + offset, 150 + offset : 153 + offset] = 255
+
+    image = crop_hud_text(frame, (0, 0, 240, 45), scale=4)
+
+    assert image is not None
+    ink_columns = np.where((image < 128).any(axis=0))[0]
+    width = (ink_columns[-1] - ink_columns[0] + 1) / 4
+    assert 28 <= width <= 38  # only "Jita", not the security or the streak
+
+
+def test_crop_hud_text_devuelve_none_si_no_hay_texto() -> None:
+    frame = np.zeros((60, 240, 3), np.uint8)
+    frame[:] = (20, 20, 24)
+
+    assert crop_hud_text(frame, (0, 0, 240, 45)) is None
+
+
+def test_row_has_text_ignora_un_hueco_vacio() -> None:
+    empty = np.zeros((24, 122), np.uint8)
+    assert not _row_has_text(empty)
+
+    text = empty.copy()
+    text[5:15, 10:80] = 255
+    assert _row_has_text(text)
 
 
 def test_config_ida_y_vuelta(tmp_path) -> None:
