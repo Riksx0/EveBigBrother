@@ -41,36 +41,9 @@ def find_bands(
     threshold_ratio: float = 0.04,
 ) -> list[tuple[int, int]]:
     """Horizontal bands with text in a mask (255 = text)."""
-    if mask.size == 0:
-        return []
-
-    profile = (mask > 0).sum(axis=1).astype(np.float32)
-    peak = float(profile.max())
-    if peak <= 0:
-        return []
-
-    # the relative threshold ignores the noise of one or two stray specks
-    active = profile > max(1.5, peak * threshold_ratio)
-
-    runs: list[list[int]] = []
-    start: int | None = None
-    for y, on in enumerate(active):
-        if on and start is None:
-            start = y
-        elif not on and start is not None:
-            runs.append([start, y])
-            start = None
-    if start is not None:
-        runs.append([start, len(active)])
-
-    merged: list[list[int]] = []
-    for top, bottom in runs:
-        if merged and top - merged[-1][1] <= max_gap:
-            merged[-1][1] = bottom
-        else:
-            merged.append([top, bottom])
-
-    return [(top, bottom) for top, bottom in merged if bottom - top >= min_height]
+    return vision.find_bands(
+        mask, min_height=min_height, max_gap=max_gap, threshold_ratio=threshold_ratio
+    )
 
 
 def widest_column_run(

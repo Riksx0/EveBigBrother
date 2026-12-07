@@ -47,7 +47,8 @@ Measured on a 960x540 emulator: **~2.9% of one core** and ~1.3 captures/s.
 - **Android Platform-Tools** (`adb`) on `PATH`, or `adb.exe` in the project root
 - Emulator with ADB debugging enabled. The resolution is read from the capture itself: you do
   not type it. The example coordinates assume a 960x540 framebuffer, because they were
-  measured there.
+  measured there; the app scales the saved zones automatically when the emulator renders at a
+  different size.
 
 Tesseract is no longer installed separately: the `tesserocr` dependency provides it. You only
 need to download the language models. The `tessdata_best` versions are recommended because the
@@ -122,8 +123,10 @@ NPCs). One token per line. It also accepts the old comma/quoted format.
 python -m evebb
 ```
 
-1. The setup screen **scans for emulators** over ADB and adds them automatically. You can also
-   add one manually with its serial (`adb devices`).
+1. The setup screen **scans for emulators** over ADB and adds them automatically. The scan
+   checks the ports used by BlueStacks, LDPlayer, Nox, MEmu and MuMu, so it also finds an
+   instance after it moves to a different port. You can also add one manually with its serial
+   (`adb devices`).
 2. Press **Calibrate** on each emulator: you will see its screen and only need to **draw a
    box** around the list of names (including empty slots). The program infers the row pitch,
    trims icons and distances, and shows the rows it will watch. You can also **copy the zone**
@@ -222,7 +225,8 @@ empty state as the baseline. The first ship that appears is reported as **added*
 is lost. If the whole list empties later, the baseline is reset and the next ship is reported
 again.
 
-If you change resolution or the game UI moves, recalibrate. To debug by hand you can record
+If you change resolution or the game UI moves, recalibrate. Recalibrating records the size of
+the frame, so later resolution changes are scaled automatically. To debug by hand you can record
 samples with:
 
 ```powershell

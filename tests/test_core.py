@@ -9,11 +9,21 @@ import zipfile
 import numpy as np
 import pytest
 
-from evebb import config, probe, updater
+from evebb import config, devices, probe, updater
 from evebb import engine as engine_module
 from evebb import system as system_module
 from evebb.config import Device, Settings, Watch, load_tokens
-from evebb.engine import Engine, _row_has_text, _WatchState
+from evebb.engine import (
+    Engine,
+    _base_size,
+    _name_crop_offsets,
+    _row_has_text,
+    _scaled_rect,
+    _scaled_watch,
+    _watches_fit,
+    _WatchState,
+    _widen_watch,
+)
 from evebb.ocr import OcrResult, best_result, best_ticker, is_plausible, normalize
 from evebb.vision import crop_hud_text, crop_text, is_changed, signature
 
@@ -370,6 +380,135 @@ def test_row_has_text_ignora_un_hueco_vacio() -> None:
     assert _row_has_text(text)
 
 
+def test_scaled_watch_adapta_la_zona_al_cambiar_resolucion() -> None:
+    watch = Watch(name="ships", x=(794, 916), y=53, pitch=52.0, rows=6, row_height=38)
+
+    scaled = _scaled_watch(watch, (960, 540), (1920, 1080))
+
+    assert scaled.x == (1588, 1832)
+    assert scaled.y == 106
+    assert scaled.pitch == 104.0
+    assert scaled.row_height == 76
+    assert watch.x == (794, 916)  # the saved calibration is not mutated
+    assert _scaled_rect((65, 2, 210, 45), (960, 540), (1920, 1080)) == (130, 4, 420, 90)
+
+
+def test_base_size_no_reescala_un_config_ya_en_1080() -> None:
+    # a config whose zone already exceeds the 960 framebuffer was measured on
+    # a bigger frame: scaling it again would push it off-screen
+    device = Device(
+        name="Jita",
+        serial="127.0.0.1:5586",
+        watches=[Watch(name="ships", x=(1589, 1659), y=108, pitch=107.0, rows=5, row_height=93)],
+    )
+
+    assert _base_size(device, (960, 540)) is None
+
+
+def test_base_size_escala_un_config_en_960() -> None:
+    device = Device(
+        name="Jita",
+        serial="127.0.0.1:5585",
+        watches=[Watch(name="ships", x=(794, 916), y=53, pitch=52.0, rows=6, row_height=38)],
+    )
+
+    assert _watches_fit(device.watches, (960, 540))
+    assert _base_size(device, (960, 540)) == (960, 540)
+
+
+def test_base_size_prefiere_el_tamano_guardado_en_la_calibracion() -> None:
+    device = Device(
+        name="Jita",
+        serial="127.0.0.1:5585",
+        watches=[Watch(name="ships", x=(10, 20), y=10, pitch=20.0, rows=1, row_height=12)],
+        calibrated_size=(1280, 720),
+    )
+
+    assert _base_size(device, (960, 540)) == (1280, 720)
+
+
+def test_widen_watch_ensancha_una_zona_estrecha() -> None:
+    # an old rectangle can cover only the first characters of the names
+    watch = Watch(name="ships", x=(1589, 1659), y=108, pitch=107.0, rows=5, row_height=93)
+
+    widened = _widen_watch(watch)
+
+    assert widened.x == (1589, 1803)  # pitch * 2 wide
+    assert watch.x == (1589, 1659)  # the saved calibration is not mutated
+
+
+def test_widen_watch_no_toca_una_zona_correcta() -> None:
+    watch = Watch(name="ships", x=(1588, 1832), y=106, pitch=104.0, rows=6, row_height=76)
+
+    assert _widen_watch(watch) is watch
+
+
+def test_name_crop_offsets_se_queda_con_la_primera_linea() -> None:
+    row = np.zeros((40, 122), np.uint8)
+    row[8:20, 5:110] = 255  # name
+    row[26:36, 5:80] = 255  # ship type
+
+    top, bottom = _name_crop_offsets(row, 40)
+
+    assert top == 6
+    assert bottom == 24  # stops before the second line
+
+
+def test_name_crop_offsets_cae_en_la_franja_sin_texto() -> None:
+    assert _name_crop_offsets(np.zeros((38, 122), np.uint8), 38) == (0, 24)
+
+
+def test_puertos_escaneados_incluyen_blue_stacks_y_nox() -> None:
+    # BlueStacks moves the ADB port when an instance restarts (5585 -> 5586),
+    # so the scan must cover the whole range, not just the default port.
+    for port in (5555, 5585, 5586, 62001, 21503, 7555, 16384):
+        assert any(start <= port <= end for start, end in devices.EMULATOR_PORT_RANGES)
+
+
+def test_reassign_moved_reutiliza_el_equipo_apagado() -> None:
+    saved = [
+        Device(
+            name="Jita",
+            serial="127.0.0.1:5586",
+            watches=[Watch(name="ships", x=(794, 916), y=53, pitch=52.0, rows=6)],
+        )
+    ]
+    entries = [
+        devices.AdbEntry("127.0.0.1:5585", "device"),
+        devices.AdbEntry("127.0.0.1:5586", "offline"),
+        devices.AdbEntry("emulator-5554", "offline"),
+    ]
+
+    moved = devices.reassign_moved(saved, entries)
+
+    assert moved == "127.0.0.1:5585"
+    assert saved[0].serial == "127.0.0.1:5585"
+    assert saved[0].watches  # calibration is kept
+
+
+def test_reassign_moved_no_adivina_si_hay_varios() -> None:
+    saved = [
+        Device(name="A", serial="127.0.0.1:5586", watches=[Watch("ships", (1, 2), 3, 4.0, 1)]),
+        Device(name="B", serial="127.0.0.1:5587", watches=[Watch("ships", (1, 2), 3, 4.0, 1)]),
+    ]
+    entries = [devices.AdbEntry("127.0.0.1:5585", "device")]
+
+    assert devices.reassign_moved(saved, entries) is None
+    assert saved[0].serial == "127.0.0.1:5586"
+
+
+def test_dedupe_aliases_oculta_el_alias_del_mismo_emulador() -> None:
+    entries = [
+        devices.AdbEntry("emulator-5584", "device"),
+        devices.AdbEntry("127.0.0.1:5585", "device"),
+        devices.AdbEntry("emulator-5554", "offline"),
+    ]
+
+    result = [entry.serial for entry in devices.dedupe_aliases(entries)]
+
+    assert result == ["127.0.0.1:5585", "emulator-5554"]
+
+
 def test_config_ida_y_vuelta(tmp_path) -> None:
     settings = Settings(
         devices=[
@@ -379,6 +518,7 @@ def test_config_ida_y_vuelta(tmp_path) -> None:
                 watches=[Watch(name="ships", x=(793, 914), y=54, pitch=51.6, rows=6, row_height=38)],
                 system="Jita",
                 system_zone=(120, 20, 260, 52),
+                calibrated_size=(1920, 1080),
             )
         ]
     )
@@ -394,12 +534,14 @@ def test_config_ida_y_vuelta(tmp_path) -> None:
     assert watch.rows == 6
     assert loaded.devices[0].system == "Jita"
     assert loaded.devices[0].system_zone == (120, 20, 260, 52)
+    assert loaded.devices[0].calibrated_size == (1920, 1080)
     assert loaded.devices[0].label == "Jita"
 
     text = path.read_text(encoding="utf-8")
     assert 'name = "Jita"' in text
     assert 'system = "Jita"' in text
     assert "system_zone = [120, 20, 260, 52]" in text
+    assert "calibrated_size = [1920, 1080]" in text
     assert "[[device.watch]]" in text
 
 

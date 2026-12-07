@@ -11,14 +11,25 @@ import numpy as np
 # mostly neutral and bright.
 SATURATION_MAX = 70
 VALUE_MIN = 130
+# The HUD label is pure white over a bright planet, so it can use a stricter
+# brightness floor: it keeps the glyph interior (an "e" stays an "e") and
+# drops the planet highlight that breaks the recognizer at 1080p.
+HUD_VALUE_MIN = 170
 SIGNATURE_SIZE = (48, 8)
 CHANGE_THRESHOLD = 8.0
 
 
-def text_mask(frame_bgr: np.ndarray) -> np.ndarray:
+def text_mask(
+    frame_bgr: np.ndarray,
+    *,
+    saturation_max: int = SATURATION_MAX,
+    value_min: int = VALUE_MIN,
+) -> np.ndarray:
     """Return a binary mask of the text, discarding icons and color."""
     hsv = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2HSV)
-    mask = ((hsv[:, :, 1] < SATURATION_MAX) & (hsv[:, :, 2] > VALUE_MIN)).astype(np.uint8) * 255
+    mask = (
+        (hsv[:, :, 1] < saturation_max) & (hsv[:, :, 2] > value_min)
+    ).astype(np.uint8) * 255
     return mask
 
 
@@ -28,6 +39,46 @@ def row_slice(mask: np.ndarray, box: tuple[int, int, int, int]) -> np.ndarray:
     x1, x2 = max(0, min(x1, w)), max(0, min(x2, w))
     y1, y2 = max(0, min(y1, h)), max(0, min(y2, h))
     return mask[y1:y2, x1:x2]
+
+
+def find_bands(
+    mask: np.ndarray,
+    *,
+    min_height: int = 6,
+    max_gap: int = 4,
+    threshold_ratio: float = 0.04,
+) -> list[tuple[int, int]]:
+    """Horizontal bands with text in a mask (255 = text)."""
+    if mask.size == 0:
+        return []
+
+    profile = (mask > 0).sum(axis=1).astype(np.float32)
+    peak = float(profile.max())
+    if peak <= 0:
+        return []
+
+    # the relative threshold ignores the noise of one or two stray specks
+    active = profile > max(1.5, peak * threshold_ratio)
+
+    runs: list[list[int]] = []
+    start: int | None = None
+    for y, on in enumerate(active):
+        if on and start is None:
+            start = y
+        elif not on and start is not None:
+            runs.append([start, y])
+            start = None
+    if start is not None:
+        runs.append([start, len(active)])
+
+    merged: list[list[int]] = []
+    for top, bottom in runs:
+        if merged and top - merged[-1][1] <= max_gap:
+            merged[-1][1] = bottom
+        else:
+            merged.append([top, bottom])
+
+    return [(top, bottom) for top, bottom in merged if bottom - top >= min_height]
 
 
 def signature(row_mask: np.ndarray) -> np.ndarray:
@@ -60,28 +111,8 @@ def crop_gray(frame_bgr: np.ndarray, box: tuple[int, int, int, int], scale: int 
     return cv2.copyMakeBorder(upscaled, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=0)
 
 
-def crop_text(
-    frame_bgr: np.ndarray,
-    box: tuple[int, int, int, int],
-    *,
-    scale: int = 4,
-    fraction: float = 1.0,
-    trim: bool = True,
-) -> np.ndarray:
-    """Crop one text line and prepare it for Tesseract.
-
-    The game draws light text over a dark, slightly graded panel. The crop is
-    upscaled, binarized and returned as dark text on a white background, which
-    is the layout Tesseract expects. `fraction` keeps only the top part of a
-    row, so the ship type on the second line is not fed to the recognizer.
-    """
-    x1, y1, x2, y2 = box
-    h, w = frame_bgr.shape[:2]
-    x1, x2 = max(0, min(x1, w)), max(0, min(x2, w))
-    y1, y2 = max(0, min(y1, h)), max(0, min(y2, h))
-    if fraction < 1.0:
-        y2 = y1 + max(8, int(round((y2 - y1) * fraction)))
-    crop = frame_bgr[y1:y2, x1:x2]
+def prepare_text(crop: np.ndarray, scale: int = 4, *, trim: bool = True) -> np.ndarray:
+    """Turn a BGR text crop into dark text on white, ready for Tesseract."""
     if crop.size == 0:
         return np.zeros((1, 1), np.uint8)
 
@@ -130,19 +161,43 @@ def crop_text(
     return cv2.copyMakeBorder(up, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=255)
 
 
+def crop_text(
+    frame_bgr: np.ndarray,
+    box: tuple[int, int, int, int],
+    *,
+    scale: int = 4,
+    fraction: float = 1.0,
+    trim: bool = True,
+) -> np.ndarray:
+    """Crop one text line and prepare it for Tesseract.
+
+    The game draws light text over a dark, slightly graded panel. The crop is
+    upscaled, binarized and returned as dark text on a white background, which
+    is the layout Tesseract expects. `fraction` keeps only the top part of a
+    row, so the ship type on the second line is not fed to the recognizer.
+    """
+    x1, y1, x2, y2 = box
+    h, w = frame_bgr.shape[:2]
+    x1, x2 = max(0, min(x1, w)), max(0, min(x2, w))
+    y1, y2 = max(0, min(y1, h)), max(0, min(y2, h))
+    if fraction < 1.0:
+        y2 = y1 + max(8, int(round((y2 - y1) * fraction)))
+    return prepare_text(frame_bgr[y1:y2, x1:x2], scale, trim=trim)
+
+
 def crop_hud_text(
     frame_bgr: np.ndarray,
     box: tuple[int, int, int, int],
     *,
     scale: int = 4,
 ) -> np.ndarray | None:
-    """Isolate the topmost neutral-bright text line of a HUD label.
+    """Isolate the main neutral-bright text line of a HUD label.
 
     The system label is drawn over planets and right above the constellation
     line, so thresholding the whole rectangle yields garbage. This keeps the
-    connected components of the text mask, selects the topmost line, drops
-    satellite noise (a bright diagonal on the planet, the security status)
-    and returns dark text on a white background. Returns ``None`` when the
+    horizontal bands of the text mask, selects the strongest one, splits it at
+    wide gaps (a bright streak on the planet, the colored security status) and
+    returns dark text on a white background. Returns ``None`` when the
     rectangle holds no text.
     """
     x1, y1, x2, y2 = box
@@ -152,51 +207,41 @@ def crop_hud_text(
     if x1 >= x2 or y1 >= y2:
         return None
 
-    mask = text_mask(frame_bgr[y1:y2, x1:x2])
+    mask = text_mask(frame_bgr[y1:y2, x1:x2], value_min=HUD_VALUE_MIN)
     box_height = y2 - y1
-    min_height = max(4, int(round(box_height * 0.12)))
-    max_height = max(min_height + 2, int(round(box_height * 0.8)))
-    count, _, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
-
-    components: list[tuple[int, int, int, int]] = []
-    for index in range(1, count):
-        cx, cy, cw, ch, area = (int(value) for value in stats[index])
-        if cw < 1 or ch < min_height or ch > max_height or area < 6:
-            continue
-        components.append((cx, cy, cw, ch))
-    if not components:
+    bands = find_bands(
+        mask,
+        min_height=max(4, int(round(box_height * 0.10))),
+        max_gap=max(2, int(round(box_height * 0.08))),
+    )
+    if not bands:
         return None
 
-    # the first (topmost) component seeds the line; then keep every component
-    # that overlaps it vertically, which excludes the line drawn below
-    components.sort(key=lambda component: (component[1], component[0]))
-    seed = components[0]
-    seed_top, seed_bottom = seed[1], seed[1] + seed[3]
-    line = [
-        component
-        for component in components
-        if min(seed_bottom, component[1] + component[3]) - max(seed_top, component[1])
-        > 0.5 * min(seed[3], component[3])
-    ]
-    line.sort(key=lambda component: component[0])
+    # the name is the first line with real text; the dot of an "i" or a small
+    # icon above it scores much lower than the line and the constellation
+    # below is a separate band
+    scores = [int((mask[top:bottom] > 0).sum()) for top, bottom in bands]
+    best = max(scores)
+    threshold = max(24, int(best * 0.10))
+    index = next(position for position, score in enumerate(scores) if score >= threshold)
+    band_top, band_bottom = bands[index]
+    line = mask[band_top:band_bottom]
 
-    # split the line at wide gaps: the name is the leftmost group, so a bright
-    # streak far to the right is never merged into the crop
+    # split the line at wide gaps and keep the leftmost group: the name is the
+    # first word and a bright diagonal far to the right is never merged
     max_gap = max(6, min(24, int(round(box_height * 0.35))))
-    groups: list[list[tuple[int, int, int, int]]] = [[line[0]]]
-    for component in line[1:]:
-        previous = groups[-1][-1]
-        if component[0] - (previous[0] + previous[2]) > max_gap:
-            groups.append([component])
-        else:
-            groups[-1].append(component)
+    density = (line > 0).sum(axis=0)
+    active = np.where(density > 0)[0]
+    if len(active) == 0:
+        return None
+    left = right = int(active[0])
+    for column in active[1:]:
+        column = int(column)
+        if column - right > max_gap:
+            break
+        right = column
 
-    group = groups[0]
-    left = min(component[0] for component in group)
-    right = max(component[0] + component[2] for component in group)
-    top = min(component[1] for component in group)
-    bottom = max(component[1] + component[3] for component in group)
-    band = mask[top:bottom, left:right]
+    band = line[:, left : right + 1]
     if band.size == 0:
         return None
 

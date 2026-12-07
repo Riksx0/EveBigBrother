@@ -13,7 +13,7 @@ import cv2
 from PIL import Image, ImageTk
 
 from .config import Settings, Watch
-from .engine import DeviceState, Engine
+from .engine import DeviceState, Engine, _base_size
 from .overlay import Overlay
 from .theme import ACCENT, BG, BORDER, ERROR, MUTED, PANEL, STATUS_COLOR, TEXT, hex_to_bgr
 
@@ -33,10 +33,18 @@ class QueueLogHandler(logging.Handler):
 
 
 class DeviceCard(tk.Frame):
-    def __init__(self, parent: tk.Misc, state: DeviceState, watches: list[Watch], fb: tuple[int, int]):
+    def __init__(
+        self,
+        parent: tk.Misc,
+        state: DeviceState,
+        watches: list[Watch],
+        fb: tuple[int, int],
+        base: tuple[int, int] | None = None,
+    ):
         super().__init__(parent, bg=PANEL, highlightthickness=2, highlightbackground=BORDER)
         self.watches = watches
         self.fb = fb
+        self.base = base or fb
         self._photo: ImageTk.PhotoImage | None = None
         self._last_captures = -1
         self._phase = 0.0
@@ -101,7 +109,9 @@ class DeviceCard(tk.Frame):
 
     def _set_preview(self, frame, colour: str, frame_size: tuple[int, int]) -> None:
         image = frame.copy()
-        width, height = frame_size if frame_size[0] and frame_size[1] else self.fb
+        # the saved zones are expressed in the calibration resolution; the
+        # preview is a thumbnail of the captured frame, so scale from the base
+        width, height = self.base if self.base[0] and self.base[1] else frame_size or self.fb
         scale_x = image.shape[1] / width
         scale_y = image.shape[0] / height
         bgr = hex_to_bgr(colour)
@@ -197,7 +207,12 @@ class LiveScreen(tk.Frame):
             state = snapshot.get(device.name)
             if state is None:
                 continue
-            card = DeviceCard(self.inner, state, device.watches, self.settings.framebuffer)
+            base = _base_size(device, self.settings.framebuffer) or (
+                state.frame_size
+                if state.frame_size and state.frame_size[0]
+                else self.settings.framebuffer
+            )
+            card = DeviceCard(self.inner, state, device.watches, self.settings.framebuffer, base)
             card.pack(fill="x", pady=4)
             self.cards[device.name] = card
 
@@ -229,11 +244,19 @@ class LiveScreen(tk.Frame):
             self._overlays.clear()
             return
 
+        snapshot = self.engine.snapshot()
         for device in self.settings.devices:
             if not device.enabled or not device.window_title:
                 log.warning("overlay: '%s' has no window_title configured", device.name)
                 continue
-            self._overlays.append(Overlay(self, device, device.watches, self.settings.framebuffer))
+            state = snapshot.get(device.name)
+            frame_size = (
+                state.frame_size
+                if state is not None and state.frame_size and state.frame_size[0]
+                else None
+            )
+            base = _base_size(device, self.settings.framebuffer) or frame_size or self.settings.framebuffer
+            self._overlays.append(Overlay(self, device, device.watches, base))
 
     def stop_all(self) -> None:
         log.info("stopping cameras...")

@@ -5,14 +5,14 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from queue import Queue
 
 import cv2
 import numpy as np
 
+from . import probe, vision
 from . import system as system_module
-from . import vision
 from .capture import Capturer
 from .config import Device, Settings, Watch
 from .notify import Alert
@@ -53,6 +53,106 @@ def _is_placeholder(text: str) -> bool:
 def _row_has_text(row_mask: np.ndarray) -> bool:
     """A row without neutral-bright pixels is an empty slot, not a name."""
     return int(row_mask.sum()) // 255 >= TEXT_MIN_PIXELS
+
+
+def _name_crop_offsets(row_mask: np.ndarray, row_height: int) -> tuple[int, int]:
+    """Top and bottom offsets of the name line inside a row.
+
+    The row holds the name on top and the ship type below it. Tesseract reads
+    the name better when the crop stops before the second line, and a fixed
+    fraction of the row does not work once the resolution (or the font size)
+    changes, so the first text band measured on the mask is used instead.
+    """
+    bands = probe.find_bands(row_mask, min_height=5, max_gap=4)
+    if not bands:
+        height = max(10, min(row_height, int(round(row_height * 0.62))))
+        return 0, height
+    top = max(0, bands[0][0] - 2)
+    bottom = bands[0][1] + 6
+    if len(bands) > 1:
+        bottom = min(bottom, bands[1][0] - 2)
+    bottom = min(row_height, max(bottom, top + 10))
+    return top, bottom
+
+
+def _scale_factors(
+    base: tuple[int, int], frame_size: tuple[int, int]
+) -> tuple[float, float]:
+    width, height = base
+    frame_width, frame_height = frame_size
+    scale_x = frame_width / width if width else 1.0
+    scale_y = frame_height / height if height else 1.0
+    return scale_x, scale_y
+
+
+def _scaled_watch(watch: Watch, base: tuple[int, int], frame_size: tuple[int, int]) -> Watch:
+    """The same zone expressed in the pixels of a different resolution."""
+    scale_x, scale_y = _scale_factors(base, frame_size)
+    if abs(scale_x - 1.0) < 0.01 and abs(scale_y - 1.0) < 0.01:
+        return watch
+    return Watch(
+        name=watch.name,
+        x=(int(round(watch.x[0] * scale_x)), int(round(watch.x[1] * scale_x))),
+        y=int(round(watch.y * scale_y)),
+        pitch=round(watch.pitch * scale_y, 1),
+        rows=watch.rows,
+        row_height=max(12, int(round(watch.row_height * scale_y))),
+        ocr=watch.ocr,
+    )
+
+
+def _scaled_rect(rect: tuple[int, int, int, int] | None, base: tuple[int, int], frame_size: tuple[int, int]) -> tuple[int, int, int, int] | None:
+    if rect is None:
+        return None
+    scale_x, scale_y = _scale_factors(base, frame_size)
+    if abs(scale_x - 1.0) < 0.01 and abs(scale_y - 1.0) < 0.01:
+        return rect
+    x1, y1, x2, y2 = rect
+    return (
+        int(round(x1 * scale_x)),
+        int(round(y1 * scale_y)),
+        int(round(x2 * scale_x)),
+        int(round(y2 * scale_y)),
+    )
+
+
+def _widen_watch(watch: Watch) -> Watch:
+    """Ensure the OCR strip is wide enough for a full ship name.
+
+    An old calibration (or a rectangle drawn too tight) can cover only the
+    first characters; the name column always starts at the left edge, so the
+    strip is extended to the right by roughly two row pitches.
+    """
+    minimum = max(1, int(round(watch.pitch * 2.0)))
+    width = watch.x[1] - watch.x[0]
+    if width >= minimum:
+        return watch
+    return replace(watch, x=(watch.x[0], watch.x[0] + minimum))
+
+
+def _watches_fit(watches: list[Watch], base: tuple[int, int]) -> bool:
+    """True when every zone lies inside the calibration reference frame."""
+    width, height = base
+    for watch in watches:
+        bottom = watch.y + watch.pitch * watch.rows
+        if watch.x[1] > width or bottom > height + 1:
+            return False
+    return True
+
+
+def _base_size(device: Device, framebuffer: tuple[int, int]) -> tuple[int, int] | None:
+    """Resolution the stored coordinates were measured at, if it is known.
+
+    Configs saved by this version carry `calibrated_size`. Older ones do not,
+    and the emulator may already have written its coordinates for a bigger
+    frame (the stored values can exceed the framebuffer). In that case scaling
+    would double them, so no scaling is applied.
+    """
+    if device.calibrated_size is not None:
+        return device.calibrated_size
+    if device.watches and not _watches_fit(device.watches, framebuffer):
+        return None
+    return framebuffer
 
 
 @dataclass(slots=True)
@@ -175,7 +275,16 @@ class Engine:
 
     def _run_device(self, device: Device) -> None:
         capturer = Capturer(device.serial)
-        watches = [_WatchState(w) for w in device.watches]
+        # coordinates were drawn at this resolution; if the emulator changes
+        # size, every zone is scaled by the same ratio. A legacy config without
+        # a reference size is used as-is so it is never scaled twice.
+        base_size = _base_size(device, self.settings.framebuffer)
+        frame_size = base_size
+        watches = [_WatchState(_widen_watch(watch)) for watch in device.watches]
+        if base_size is not None:
+            system_zone = _scaled_rect(device.system_zone, base_size, frame_size)
+        else:
+            system_zone = device.system_zone
         last_change = time.monotonic()
         last_capture = 0.0
         last_system = 0.0
@@ -196,6 +305,23 @@ class Engine:
                 self.stop.wait(3.0)
                 continue
 
+            captured_size = (frame.shape[1], frame.shape[0])
+            if base_size is not None and captured_size != frame_size:
+                frame_size = captured_size
+                watches = [
+                    _WatchState(_widen_watch(_scaled_watch(watch, base_size, frame_size)))
+                    for watch in device.watches
+                ]
+                system_zone = _scaled_rect(device.system_zone, base_size, frame_size)
+                log.info(
+                    "[%s] resolution %dx%d -> %dx%d, zones scaled",
+                    device.name,
+                    base_size[0],
+                    base_size[1],
+                    frame_size[0],
+                    frame_size[1],
+                )
+
             now = time.monotonic()
             if last_capture:
                 delta = now - last_capture
@@ -203,9 +329,9 @@ class Engine:
                     fps = 0.85 * fps + 0.15 * (1.0 / delta)
             last_capture = now
 
-            if device.system_zone and now - last_system >= SYSTEM_INTERVAL:
+            if system_zone and now - last_system >= SYSTEM_INTERVAL:
                 last_system = now
-                label = system_module.read_system(frame, device.system_zone, self.ocr)
+                label = system_module.read_system(frame, system_zone, self.ocr)
                 if label and label != device.system:
                     device.system = label
                     self._update(device.name, system=label)
@@ -276,16 +402,15 @@ class Engine:
             box = watch.row_box(index)
             sig = ws.sigs[index]
             key = vision.signature_bytes(sig) if sig is not None else str(index)
-            # the row holds the name on the first line and the ship type on
-            # the second one: OCR the top band only (with enough padding
-            # for descenders and antialiasing)
-            name_height = max(16, int(round(watch.row_height * 0.62)))
-            name_height = max(10, min(watch.row_height, name_height))
             y0 = int(round(index * watch.pitch))
-            name_band = mask[y0 : y0 + name_height]
-            has_text = _row_has_text(name_band)
+            row_mask = mask[y0 : y0 + watch.row_height]
+            has_text = _row_has_text(row_mask)
             if watch.ocr and has_text:
-                name_box = (box[0], box[1], box[2], box[1] + name_height)
+                # crop only the first text line: the ship type on the second
+                # line confuses the recognizer, and its position changes with
+                # the resolution
+                top_offset, bottom_offset = _name_crop_offsets(row_mask, watch.row_height)
+                name_box = (box[0], box[1] + top_offset, box[2], box[1] + bottom_offset)
                 ws.texts[index] = self.ocr.text(
                     vision.crop_text(frame, name_box, scale=4), key
                 )

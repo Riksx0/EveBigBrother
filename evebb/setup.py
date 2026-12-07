@@ -35,9 +35,6 @@ from .theme import (
 
 log = logging.getLogger(__name__)
 
-# common ports of known emulators; probed in the background
-COMMON_PORTS = (5585, 5555, 5557, 21503, 62001, 62025, 62026)
-
 CANVAS_W = 672
 CANVAS_H = 378
 
@@ -156,8 +153,10 @@ class SetupScreen(tk.Frame):
 
     def refresh(self) -> None:
         self.settings = self.app.settings
-        for row in self._rows:
-            row.destroy()
+        # destroy every child, including the "No emulators yet" label that is
+        # not tracked in self._rows (otherwise each scan stacks another copy)
+        for child in self.list_frame.winfo_children():
+            child.destroy()
         self._rows.clear()
 
         if not self.settings.devices:
@@ -250,14 +249,7 @@ class SetupScreen(tk.Frame):
         self.hint.configure(text="scanning for emulators on the ADB server…")
 
         def work() -> None:
-            entries = devices.list_devices()
-            online = {entry.serial for entry in entries if entry.online}
-            for port in COMMON_PORTS:
-                serial = f"127.0.0.1:{port}"
-                if serial in online:
-                    continue
-                devices.connect(serial, timeout=0.8)
-            found = devices.list_devices()
+            found = devices.scan()
             self.after(0, lambda: self._scan_done(found))
 
         threading.Thread(target=work, name="scan-adb", daemon=True).start()
@@ -276,6 +268,9 @@ class SetupScreen(tk.Frame):
                 self._status[entry.serial] = "offline"
 
         known = {device.serial for device in self.settings.devices}
+        moved = devices.reassign_moved(self.settings.devices, entries)
+        if moved:
+            known.add(moved)
         added = 0
         for entry in entries:
             if entry.online and entry.serial not in known:
@@ -936,6 +931,12 @@ class CalibrationDialog(tk.Toplevel):
             self.device.system_zone = self.system_rect
         if self.system:
             self.device.system = self.system
+        if self.frame is not None:
+            # remember the resolution these coordinates were measured at so
+            # the engine can scale them if the emulator changes size later
+            height, width = self.frame.shape[:2]
+            self.device.calibrated_size = (width, height)
+            self.settings.framebuffer = (width, height)
         self.on_saved()
         self.destroy()
 

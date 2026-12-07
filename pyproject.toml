@@ -1,6 +1,6 @@
 [project]
 name = "eve-big-brother"
-version = "3.5.0"
+version = "3.5.1"
 description = "Passive monitoring of player lists in Android emulators with Discord alerts"
 readme = "README.md"
 requires-python = ">=3.11"

@@ -47,6 +47,9 @@ class Device:
     enabled: bool = True
     system: str = ""
     system_zone: Rect | None = None
+    # framebuffer size the zone coordinates were measured at; lets the engine
+    # rescale them when the emulator resolution changes
+    calibrated_size: tuple[int, int] | None = None
 
     @property
     def label(self) -> str:
@@ -127,6 +130,11 @@ def load(path: Path | None = None) -> Settings:
         if isinstance(zone, list) and len(zone) == 4:
             system_zone = (int(zone[0]), int(zone[1]), int(zone[2]), int(zone[3]))
 
+        size = entry.get("calibrated_size")
+        calibrated_size: tuple[int, int] | None = None
+        if isinstance(size, list) and len(size) == 2:
+            calibrated_size = (int(size[0]), int(size[1]))
+
         settings.devices.append(
             Device(
                 name=str(entry["name"]),
@@ -136,6 +144,7 @@ def load(path: Path | None = None) -> Settings:
                 enabled=bool(entry.get("enabled", True)),
                 system=str(entry.get("system", "")),
                 system_zone=system_zone,
+                calibrated_size=calibrated_size,
             )
         )
 
@@ -181,6 +190,9 @@ def dumps(settings: Settings) -> str:
         if device.system_zone is not None:
             x1, y1, x2, y2 = device.system_zone
             lines.append(f"system_zone = [{x1}, {y1}, {x2}, {y2}]")
+        if device.calibrated_size is not None:
+            width, height = device.calibrated_size
+            lines.append(f"calibrated_size = [{width}, {height}]")
         lines.append("")
         for watch in device.watches:
             lines += [
